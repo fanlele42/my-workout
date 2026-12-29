@@ -1,0 +1,117 @@
+:root{color-scheme:light dark;--bg:#f2f2f7;--card:white;--ink:#19191d;--muted:#686872;--blue:#0069de;--tint:#eaf3ff;--line:#e6e6ec;--red:#ce2738;--fill:#0071ed}
+@media(prefers-color-scheme:dark){:root{--bg:#101013;--card:#202024;--ink:#fafafa;--muted:#aeaeb8;--blue:#64afff;--tint:#163252;--line:#36363c;--red:#ff716b;--fill:#0069df}}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.46 system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+main,nav,dialog{width:min(100%,640px);margin:auto}
+main{padding:calc(20px + env(safe-area-inset-top)) 16px calc(110px + env(safe-area-inset-bottom))}
+nav{position:fixed;bottom:0;inset-inline:0;display:flex;padding:6px 0 calc(5px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line)}
+nav button{flex:1;color:var(--muted);font-size:11px}
+nav svg{display:block;margin:0 auto 3px}
+.active,button{color:var(--blue)}
+svg{vertical-align:middle}
+h1,h2,h3,p{margin:0}
+h1{font-size:30px;letter-spacing:-1px}h2{font-size:19px}h3{font-size:16px;margin:20px 2px 8px}
+small,.sub,label{display:block;color:var(--muted);font-size:13px}
+label{margin:10px 0 4px}
+input,select,button,summary{min-height:44px;font:inherit;border:none;border-radius:11px;padding:8px}
+input,select{display:block;width:100%;background:var(--bg);color:var(--ink);font-size:16px;margin:4px 0;scroll-margin:100px}
+main>input,.filters input,.filters select{background-color:var(--card)}
+button,summary{cursor:pointer;background:transparent;min-width:44px;font-weight:550;touch-action:manipulation}
+summary{color:var(--blue);font-size:14px;padding:12px 0}
+button:active{opacity:.65}
+button:disabled{opacity:.35}
+.row,header,.filters{display:flex;align-items:center;gap:6px}
+header{margin-bottom:16px}
+.between,header{justify-content:space-between}
+.grow,.equal>*{flex:1}
+.wrap{flex-wrap:wrap}
+.card,section{background:var(--card);padding:16px;border-radius:20px;margin:12px 0}
+.list{padding:0 14px}
+.list>*+*,.rule{border-top:1px solid var(--line)}
+.entry{text-align:left;width:100%;color:var(--ink);padding:13px 0;border-radius:0}
+.entry small{font-weight:400;margin-top:3px}
+.primary,.soft{width:100%;background:var(--fill);color:white;padding:13px;font-weight:600;border-radius:14px}
+.soft,.chip{background:var(--tint);color:var(--blue)}
+.red{color:var(--red)}
+.center,.hero{text-align:center}
+.hero{padding:26px 20px 20px}
+.hero h2{font-size:23px;margin:14px 0 4px}
+.hero p{margin-bottom:22px}
+.badge{display:grid;place-items:center;width:74px;height:74px;background:var(--tint);color:var(--blue);margin:auto;border-radius:50%}
+.clock{font-size:36px;font-weight:650;letter-spacing:-1px}
+.mini{font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;align-items:center}
+.calendar{padding:12px 2px}
+.grid button{position:relative;min-width:0;padding:0}
+.dot:after{content:'';position:absolute;bottom:3px;left:calc(50% - 2.5px);width:5px;height:5px;border-radius:100%;background:currentColor}
+.selected,.check{background:var(--fill);color:white}
+.set{display:grid;grid-template-columns:44px minmax(44px,1fr) 1fr 1fr 44px;align-items:center;text-align:center;gap:4px}
+.set input{text-align:center;padding:4px}
+.set small{font-size:12px}
+.set button{padding:0}
+details.more{background:var(--bg);padding:6px 12px;border-radius:14px}
+.more input,.more select{background-color:var(--card)}
+dialog{border:0;border-radius:22px 22px 0 0;background:var(--bg);color:inherit;padding:16px 16px calc(20px + env(safe-area-inset-bottom));margin:auto auto 0;max-width:100%;max-height:92dvh;height:92dvh;overscroll-behavior:contain}
+dialog::backdrop{background:#0005}
+body:has(dialog[open]){overflow:hidden}
+.filters{position:sticky;top:0;background:var(--bg);padding:4px 0;z-index:1}
+.filters select{width:88px}
+#error:not(:empty){position:sticky;top:0;background:var(--red);color:white;padding:12px;z-index:3}
+.stat{font-size:21px;font-weight:650}
+.block{display:block;width:100%}
+.space{margin:12px 0}
+@media(max-width:375px){main{padding-inline:6px}section{padding:10px}.calendar{margin-inline:-6px}.mini{font-size:12px}}
+.grid .entry{padding:0}
+.grid{grid-auto-rows:minmax(44px,auto)}
+.grid small{align-self:end;padding-bottom:8px}
+input[type=datetime-local]{display:block;max-width:100%;appearance:none}
+@media(max-width:360px){.calendar{margin-inline:-6px}.grid button{min-width:44px}.clock{font-size:30px}.stat{font-size:18px}.set{gap:2px}}
+
+.set input:focus::placeholder{opacity:0}
+/* 统一下拉箭头的内边距，保留系统选择器。 */
+select{
+ -webkit-appearance:none;appearance:none;padding-inline:12px 34px;
+ background-image:linear-gradient(45deg,transparent 40%,var(--muted) 41% 60%,transparent 61%),
+                  linear-gradient(-45deg,transparent 40%,var(--muted) 41% 60%,transparent 61%);
+ background-position:right 18px center,right 13px center;
+ background-size:6px 6px;background-repeat:no-repeat;
+}
+.filters select{flex:0 0 104px}
+.more button{flex-shrink:0}
+@media(forced-colors:active){select{appearance:auto;background-image:none}}
+/* 选择动作独占页面。标题和筛选栏一起吸顶，列表使用浏览器原生滚动。 */
+main.picking{padding-top:0;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+main.picking + nav{display:none}
+.picker-top{position:sticky;top:0;z-index:2;background:var(--bg);padding-top:calc(8px + env(safe-area-inset-top));margin-inline:-16px;padding-inline:16px}
+.picker-top header{margin:0}
+.picker-top .filters{position:static}
+.picking .entry{scroll-margin-top:calc(124px + env(safe-area-inset-top))}
+@media(max-width:375px){.picker-top{margin-inline:-6px;padding-inline:6px}}
+.muscle-pair{flex:none;white-space:nowrap}
+.grid button{width:44px;height:44px;justify-self:center}
+.grid .chip,.grid .selected{border-radius:13px}
+.periods>small{margin-bottom:8px}
+.periods>.rule{margin-top:16px;padding-top:16px}
+.periods .row b{display:block;line-height:30px}
+.demo canvas,.demo img{display:block;width:100%;max-width:390px;max-height:44vh;object-fit:contain;margin:0 auto 12px;border-radius:12px;background:white}
+.demo .center{justify-content:center;gap:20px}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;background:#ed473f;margin-right:5px}
+.assist i{background:#ffac65}
+.credit{display:block;text-align:center;line-height:20px;padding-block:12px;color:var(--muted);font-size:11px}
+
+/* 各标签共用稳定的标题起点和底栏。 */
+main{min-height:100vh;min-height:100dvh;overflow-anchor:none}
+main>header{align-items:flex-start}
+.settings-link{display:inline-flex;align-items:center;gap:4px;font-size:18px;font-weight:500}
+.timeline{overflow:hidden;padding:0}
+.swipe{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;scrollbar-width:none}
+.swipe::-webkit-scrollbar{display:none}
+.swipe button{flex:none;border-radius:0;scroll-snap-align:start;touch-action:pan-x pan-y pinch-zoom}
+.swipe .entry{padding-inline:14px;font-weight:400}
+.swipe .delete-row{width:84px;background:#d92d3f;color:white;scroll-snap-align:end}
+.sheet-title{position:relative;padding-top:10px;outline:none}
+.sheet-title::before{content:'';position:absolute;top:-6px;left:50%;transform:translateX(-50%);width:38px;height:5px;border-radius:5px;background:var(--muted);opacity:.38}
+dialog [data-a=close]:focus:not(:focus-visible){outline:none}
+dialog.dragging{transition:none}
+@media(prefers-reduced-motion:no-preference){dialog:not(.dragging){transition:transform .16s ease-out}}
+#updateStatus:not(:empty){margin-top:10px}

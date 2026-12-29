@@ -1,0 +1,379 @@
+import {updateCard,showUpdates,checkUpdates} from './updates.mjs'
+import {enableTimeline,enableSheet} from './gestures.mjs'
+import {demoCard,animateDemo} from './demo.mjs'
+import {library} from './library.mjs'
+import {uid,now,kg,valid,weighted,duration,validate,search,muscles,modes,csv} from './core.mjs'
+import {statistics} from './stats.mjs'
+const $=q=>document.querySelector(q),main=$('main'),modal=$('dialog')
+enableTimeline(main);enableSheet(modal)
+const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;').replaceAll('>','&gt;')
+const btn=(a,t,c='',id='')=>`<button class="${c}" ${a==='check'?'aria-label="标记完成" aria-pressed="'+(c==='check')+'"':''} data-a="${a}" data-id="${esc(id)}">${t}</button>`
+const opts=(list,value)=>list.map(x=>`<option ${value===x?'selected':''}>${esc(x)}</option>`).join('')
+const input=(k,v,p='',type='text')=>`<input type="${type}" data-key="${k}" aria-label="${p||k}" placeholder="${p}" value="${esc(v)}">`
+const empty=t=>`<section class="sub center">${t}</section>`
+const pad=n=>String(n).padStart(2,'0')
+const date=d=>[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-')
+const today=()=>date(new Date())
+const wall=(w,t)=>new Date(t+w.offset*60000).toISOString().slice(0,16)
+const clock=n=>[Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(pad).join(':')
+const show=n=>Number(n.toFixed(3))
+const icons=['M3 9v6m3-9v12m0-6h12m0-6v12m3-9v6','M4 5h16v16H4zM8 3v4m8-4v4M4 10h16M8 15h3','M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z','M4 19v-5m6 5V9m6 10V4m5 15H2','M3 6h5m4 0h9M8 4h4v4H8zM3 17h10m4 0h4m-8-2h4v4h-4z']
+const icon=(i,size=24)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="${icons[i]}"/></svg>`
+const tabs=['今日训练','历史记录','动作库','进步统计']
+let db,store,revision=0,failed=false,page=0,selected='',month=today().slice(0,7),editing='',picker='',statId='',range='全部',threshold=10,query='',filter=''
+const editingCompleted=new Set(),collapsed=new Set(),openDetails=new Set()
+const ex=id=>db.exercises.find(e=>e.id===id)
+const finished=()=>db.workouts.filter(w=>w.end).sort((a,b)=>b.start-a.start)
+const current=()=>db.workouts.find(w=>editing?w.id===editing:!w.end)
+const paused=w=>w.pauses.at(-1)?.[1]===null
+const fail=()=>{failed=true;$('#error').textContent='本地存储失败或其他窗口已修改记录。请先到设置导出 JSON，再刷新页面。'}
+function commit(data=db){
+ if(failed)return Promise.reject(Error('本地存储不可用'))
+ // 在同一个读写事务中检测其他窗口的修改，避免覆盖。
+ const expected=revision++
+ return new Promise((resolve,reject)=>{
+  const tx=store.transaction('data','readwrite'),table=tx.objectStore('data')
+  const read=table.get('revision'),snapshot=structuredClone(data)
+  read.onsuccess=()=>{
+   if((read.result??0)!==expected)return tx.abort()
+   table.put(snapshot,'log');table.put(expected+1,'revision')
+  }
+  tx.oncomplete=resolve
+  tx.onabort=()=>{fail();reject(Error('保存失败'))}
+ })
+}
+function save(){commit().catch(()=>{} )}
+const request=indexedDB.open('strength-log',1)
+request.onupgradeneeded=()=>request.result.createObjectStore('data')
+request.onerror=fail
+request.onsuccess=()=>{
+ store=request.result
+ const table=store.transaction('data').objectStore('data'),r=table.get('revision'),log=table.get('log')
+ log.onsuccess=()=>{
+  revision=r.result??0
+  try{
+   db=log.result?validate(log.result):{schemaVersion:1,exercises:library,settings:{unit:'kg'},workouts:[]}
+   if(!log.result)save()
+   render()
+  }catch{ $('#error').textContent='读取失败，原数据已保留。' }
+ }
+}
+// 排在此前的写事务之后，确认保存成功再允许更新重载。
+function flush(){
+ return new Promise((resolve,reject)=>{
+  const tx=store.transaction('data','readonly')
+  tx.objectStore('data').get('revision')
+  tx.oncomplete=()=>failed?reject():resolve()
+  tx.onabort=reject
+ })
+}
+function summary(rows){
+ const days=new Set(rows.map(w=>w.date)).size,total=rows.reduce((n,w)=>n+duration(w),0)
+ return `<div class="row equal center">${[[days,'训练天数'],[rows.length,'训练次数'],[clock(total),'累计时长'],[rows.length?clock(Math.round(total/rows.length)):'—','平均时长']].map(([v,t],i)=>`<div><b class="${i>1?'mini':'stat'}">${v}</b><small>${t}</small></div>`).join('')}</div>`
+}
+function week(day){
+ const d=new Date(day+'T12:00')
+ d.setDate(d.getDate()-(d.getDay()+6)%7)
+ return Array.from({length:7},(_,i)=>{const a=new Date(d);a.setDate(a.getDate()+i);return date(a)})
+}
+function timeline(rows){
+ return rows.length?`<section class="list timeline">${rows.map(w=>'<div class="swipe">'+btn('edit',`<div class="row between"><span>${w.date}　${wall(w,w.start).slice(11)}</span><span class="sub">${clock(duration(w))} 〉</span></div><small>${w.items.map(e=>esc(ex(e.exercise).zh)).join('、')||'无动作'}</small>`,'entry',w.id)+btn('deleteRow','删除','delete-row',w.id)+'</div>').join('')}</section>`:empty('暂无训练记录')
+}
+function home(){
+ const rows=finished(),days=week(today())
+ return `<section class="hero"><div class="badge" style="transform:rotate(-35deg)">${icon(0,46)}</div><h2>开始一次训练</h2><p class="sub">随时添加动作，记录每一组</p>${btn('start','＋　开始训练','primary')}</section>
+ <h3>本周训练</h3><section><div class="row equal center">${days.map((d,i)=>`<div><small>${'一二三四五六日'[i]}</small><div class="space ${d===today()?'active':''}">${rows.some(w=>w.date===d)?'✓':Number(d.slice(8))}</div></div>`).join('')}</div>${summary(rows.filter(w=>days.includes(w.date)))}</section><h3>最近训练</h3>${timeline(rows.slice(0,3))}`
+}
+function history(){
+ const rows=finished(),monthly=rows.filter(w=>w.date.startsWith(month)),days=week(today())
+ const first=new Date(month+'-01T12:00'),count=new Date(first.getFullYear(),first.getMonth()+1,0).getDate()
+ return `<section class="calendar"><div class="row between">${btn('month','‹','',-1)}<b>${month.replace('-',' 年 ')} 月</b>${btn('month','›','',1)}</div>
+ <div class="grid">${[...'一二三四五六日'].map(t=>'<small>'+t+'</small>').join('')}${'<i></i>'.repeat((first.getDay()+6)%7)}${Array.from({length:count},(_,i)=>{
+ const d=month+'-'+pad(i+1)
+ return btn('day',i+1,(selected===d?'selected':today()===d?'chip':'entry center')+(monthly.some(w=>w.date===d)?' dot':''),d)
+ }).join('')}</div></section><section class="periods"><small>本月</small>${summary(monthly)}<small class="rule">本周</small>${summary(rows.filter(w=>days.includes(w.date)))}</section>
+ <div class="row between"><b>${selected||'全部训练'}</b>${selected?btn('all','全部'):''}${btn('past','＋ 补录')}</div>${timeline(selected?rows.filter(w=>w.date===selected):rows)}`
+}
+function listing(){
+ const rows=search(db,query,filter,picker!=='add')
+ return rows.length?rows.map(e=>btn('choose',`<div class="row between"><span>${esc(e.zh)}${e.archived?' · 已归档':''}<small>${esc(e.en)}</small></span><small class="muscle-pair">${[e.primary,e.secondary.find(x=>x!==e.primary)].filter(Boolean).join(' · ')}</small></div>`,'entry',e.id)).join(''):empty('没有匹配的动作')
+}
+function libraryView(){
+ const filters=`<div class="filters"><input id="q" type="search" placeholder="搜索中文、英文或别名" value="${esc(query)}"><select aria-label="肌群" id="filter">${opts(['全部',...muscles],filter)}</select></div>`
+ const list=`${picker!=='stats'?btn('new','＋ 自定义动作','block'):''}<section class="list" id="results">${listing()}</section>`
+ return picker?`<div class="picker-top"><header><h2>选择动作</h2>${btn('close','关闭')}</header>${filters}</div>${list}`:filters+list
+}
+// 直接用页面滚动，避免 iOS 在弹窗内再次裁剪列表。
+let previousScroll=0
+function openPicker(kind){
+ previousScroll=window.scrollY
+ picker=kind;query=filter=''
+ main.classList.add('picking')
+ main.innerHTML=libraryView()
+ scrollTo(0,0)
+}
+function leavePicker(){
+ picker=query=filter=''
+ main.classList.remove('picking')
+ render()
+ scrollTo(0,previousScroll)
+}
+document.addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&picker&&!modal.open)leavePicker()
+})
+function popup(html){modal.innerHTML=html;if(!modal.open)modal.showModal();modal.scrollTop=0}
+function exerciseForm(e){
+ const locked=e&&!e.custom
+ popup(`<header class="sheet-title" tabindex="-1" autofocus><h2>${e?'动作详情':'自定义动作'}</h2>${btn('close','关闭')}</header>${demoCard(e,esc)}<form id="exercise" data-id="${e?.id||''}"><section><fieldset style="border:0;padding:0" ${locked?'disabled':''}>
+ ${[['zh','中文名'],['en','英文名'],['aliases','别名（逗号分隔）'],['equipment','器械'],['secondary','次要肌群（逗号分隔）'],['notes','备注']].map(([k,t])=>`<label>${t}${input(k,e?.[k],t)}</label>`).join('')}
+ </fieldset><label>主要肌群<select id="primary">${opts(muscles,e?.primary)}</select></label><label>默认负重方式<select id="mode">${opts(modes,modes[e?.mode])}</select></label></section>
+ <button class="primary">保存动作</button></form>${e?.custom?btn('archive',e.archived?'取消归档':'归档动作','red block',e.id):''}`)
+ animateDemo(e?.id)
+}
+document.onsubmit=async event=>{
+ event.preventDefault()
+ const f=event.target,id=f.dataset.id
+ if(f.id==='times')return correctTime(f)
+ const data=Object.fromEntries([...f.querySelectorAll('input')].map(el=>[el.dataset.key,el.value.trim()]))
+ for(const k of ['aliases','secondary'])data[k]=data[k].split(/[,，、]/).map(x=>x.trim()).filter(Boolean)
+ if(!data.zh||!data.en||data.secondary.some(x=>!muscles.includes(x)))return alert('请填写中英文名。可选肌群为 '+muscles.join('、'))
+ const e=ex(id)||{id:uid(),custom:true,archived:false,createdAt:now()}
+ Object.assign(e,e.custom?data:{},{primary:$('#primary').value,mode:$('#mode').selectedIndex,updatedAt:now()})
+ if(!id)db.exercises.push(e)
+ if(picker==='add')add(e.id)
+ else if(!id){query=data.zh;filter=''}
+ f.inert=true
+ try{await commit()}catch{return}finally{f.inert=false}
+ modal.close();if(picker)leavePicker();else render()
+}
+function create(past){
+ const t=now(),d=past?new Date((selected||today())+'T12:00'):new Date(t)
+ const w={id:uid(),start:+d,end:past?+d:null,offset:-d.getTimezoneOffset(),zone:Intl.DateTimeFormat().resolvedOptions().timeZone,date:date(d),pauses:[],override:null,notes:'',gymId:null,items:[]}
+ db.workouts.push(w)
+ if(past){editing=w.id;times(w)}
+}
+function times(w){
+ popup(`<header><h2>修正时间</h2>${btn('close','关闭')}</header><form id="times"><section><small>${esc(w.zone)} · UTC${w.offset>=0?'+':''}${w.offset/60}</small>
+ <label>开始时间${input('start',wall(w,w.start),'开始时间','datetime-local')}</label>
+ ${w.end?`<label>结束时间${input('end',wall(w,w.end),'结束时间','datetime-local')}</label>`:''}
+ <label>有效时长（秒，留空自动计算）${input('override',w.override,'自动计算','number')}</label>
+ <small>修改起止时间将清除原暂停区间，按显示的时区偏移计算。</small></section><button class="primary">保存时间</button></form>`)
+}
+// 以会话创建时的偏移解析墙上时间，旅行后编辑仍保留原本地日期。
+function correctTime(f){
+ const w=current(),read=k=>f.querySelector('[data-key='+k+']').value
+ const parse=k=>read(k)===wall(w,w[k])?w[k]:Date.parse(read(k)+'Z')-w.offset*60000
+ if(!read('start')||w.end&&!read('end'))return alert('请填写时间')
+ const a=parse('start'),b=w.end?parse('end'):null,v=read('override')
+ if(!/^\d{4}-/.test(read('start'))||!(a>0&&a<=(b??now()))||w.end&&!b||!Number.isSafeInteger(+v)||+v<0)return alert('请检查起止时间和有效秒数')
+ if(a!==w.start||b!==w.end)w.pauses=[]
+ Object.assign(w,{start:a,end:b,date:read('start').slice(0,10),override:v===''?null:+v})
+ month=w.date.slice(0,7);selected=w.date
+ modal.close();save();render()
+}
+function newSet(e){
+ const prev=e.sets.at(-1)
+ e.sets.push({id:uid(),notes:'',done:false,at:null,warm:false,n:prev?.n??'',weight:prev?.weight??'',kg:prev?.kg??null,unit:prev?.unit??db.settings.unit,side:prev?.side??'',basis:prev?.basis??''})
+}
+function add(id){
+ const e={id:uid(),exercise:id,notes:'',mode:ex(id).mode,profileId:null,barKg:null,sets:[]}
+ newSet(e);current().items.push(e)
+}
+function previous(w,e){
+ for(const old of finished()){
+  if(old.start>=w.start)continue
+  const item=old.items.find(a=>a.exercise===e.exercise&&a.mode===e.mode&&a.profileId===e.profileId&&a.sets.some(s=>s.done))
+  if(item)return item.sets.filter(s=>s.done)
+ }
+ return []
+}
+function details(id,title,content){
+ return `<details data-open="${id}" ${openDetails.has(id)?'open':''}><summary>${title}</summary>${content}</details>`
+}
+document.addEventListener('toggle',ev=>{
+ const el=ev.target
+ if(el.dataset.open&&el.isConnected)openDetails[el.open?'add':'delete'](el.dataset.open)
+},true)
+function setRow(e,s,i,last){
+ const m=e.mode,weight=weighted(m),time=m===6
+ const ref=last&&last.side===s.side&&last.basis===s.basis?(weight?show(last.kg/(s.unit==='lb'?.45359237:1))+'×':'')+last.n+(time?'秒':''):'—'
+ const num=(key,decimal)=>`<input data-key="${key}" inputmode="${decimal?'decimal':'numeric'}" aria-label="${key==='weight'?'重量':time?'秒':'次数'}" placeholder="—" value="${esc(s[key])}">`
+ return `<div data-set="${s.id}"><div class="set">
+ ${btn('options',s.warm?'热'+(i+1):i+1,'mini')}<small>${esc(ref)}</small>
+ ${weight?num('weight',true):'<small>—</small>'}${num('n',time)}
+ ${btn('check',s.done?'✓':'○',s.done?'check':'chip')}</div>
+ <div class="more" ${openDetails.has(s.id)?'':'hidden'}>
+ <div class="row">${weight?`<select aria-label="单位" data-key="unit">${opts(['kg','lb'],s.unit)}</select>`:''}
+ <select aria-label="组类型" data-key="warm">${opts(['正式组','热身组'],s.warm?'热身组':'正式组')}</select>${btn('removeSet','删除','red mini')}</div>
+ <div class="row"><select data-key="side">${opts(['侧别未指定','左','右','双侧'],s.side)}</select><select data-key="basis">${opts(['次数未指定','每侧','合计'],s.basis)}</select></div></div>
+ ${openDetails.has(s.id)||s.notes?input('notes',s.notes,'组备注'):''}
+ <small>${[weight?s.unit:'',s.side,s.basis].filter(Boolean).join(' · ')}</small></div>`
+}
+function itemView(w,e,i){
+ const a=ex(e.exercise),last=previous(w,e)
+ return `<section data-item="${e.id}">${btn('collapse',`<div class="row between"><span>${esc(a.zh)}<small>${esc(a.en)}</small></span><span>${collapsed.has(e.id)?'＋':'−'}</span></div>`,'entry')}
+ ${collapsed.has(e.id)?'':`
+ ${details(e.id,'动作设置',`<select aria-label="负重方式" data-key="mode">${opts(modes,modes[e.mode])}</select><div class="row">${i?btn('up','上移'):''}${i<w.items.length-1?btn('down','下移'):''}</div>`)}
+ ${input('notes',e.notes,'动作备注')}
+ <div class="set sub space"><span>组</span><span>上次</span><span>${weighted(e.mode)?'重量':'—'}</span><span>${e.mode===6?'秒':'次数'}</span><span>完成</span></div>
+ ${e.sets.map((s,j)=>setRow(e,s,j,last[j])).join('')}
+ ${btn('addSet','＋ 添加组','soft space')}
+ ${btn('removeItem','删除动作','red block mini')}`}</section>`
+}
+function workout(w){
+ return `<section><small>${w.date}　${wall(w,w.start).slice(11)}${w.end?' – '+wall(w,w.end).replace(w.date+'T','').replace('T',' '):paused(w)?' · 暂停中':''}</small>
+ <div class="row between"><b class="clock" id="clock">${clock(duration(w))}</b>${btn('time','修正时间','mini')}</div>
+ ${w.end?'':`<div class="row equal space">${btn('pause',paused(w)?'继续':'暂停','soft')}${btn('finish','结束训练','primary')}</div>`}
+ ${input('notes',w.notes,'训练备注')}</section>
+ ${w.items.length?'<small>点组号可设置热身、单位、侧别和备注，或删除组。</small>':''}
+ ${w.items.map((e,i)=>itemView(w,e,i)).join('')}${btn('pick','＋ 添加动作','primary')}
+ ${w.end?btn('back','完成编辑','block space'):''}${btn('delete','删除本次训练','block red space')}`
+}
+function settings(){
+ return `<section>默认单位<select id="unit">${opts(['kg','lb'],db.settings.unit)}</select><small>原始重量和单位保留。统计统一使用 kg。</small></section>
+ <section><h2>本地数据</h2><p class="sub space">记录仅保存在当前设备和浏览器。清理数据、卸载或换机可能丢失记录，请定期导出 JSON 并另存。解锁设备后可直接查看。</p>
+ ${btn('json','导出 JSON 备份','primary')}${btn('csv','导出逐组 CSV','block space')}<label>从 JSON 恢复（完整替换）<input id="file" type="file" accept=".json,application/json"></label></section>${updateCard()}`
+}
+function download(format){
+ const a=document.createElement('a'),json=format==='json'
+ a.href=URL.createObjectURL(new Blob([json?JSON.stringify({...db,exportedAt:new Date().toISOString()}):csv(db)],{type:json?'application/json':'text/csv;charset=utf-8'}))
+ a.download='力量日志-'+today()+'.'+format
+ document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+}
+async function restore(el){
+ try{
+  const file=el.files[0];if(!file)return
+  const data=validate(JSON.parse(await file.text()))
+  if(typeof data.exportedAt!=='string'||!Number.isFinite(Date.parse(data.exportedAt)))throw Error()
+  if(!confirm(`备份含 ${data.exercises.length} 个动作、${data.workouts.length} 次训练。将覆盖当前全部记录，建议先导出 JSON。确定替换？`))return
+  document.body.inert=true
+  await commit(data);db=data;editing=statId=selected='';page=0;render();alert('恢复完成')
+ }catch{alert('恢复失败，请检查备份文件。原有数据未被替换。')}
+ finally{document.body.inert=false;el.value=''}
+}
+function render(){
+ const w=current()
+ const title=editing?'训练详情':tabs[page]||'设置'
+ main.innerHTML=`<header><div><h1>${title}</h1>${page===0?'<small>'+new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})+'</small>':''}</div>${editing?btn('back','返回'):page===4?btn('nav','完成','',0):btn('settings',icon(4,20)+'设置','settings-link')}</header>`+
+ (editing?workout(w):page===0?w?workout(w):home():page===1?history():page===2?libraryView():page===3?statistics(db,statId,range,threshold,{esc,btn,opts,empty,show,today,date}):settings())
+ const nav=$('nav')
+ if(!nav.childElementCount)nav.innerHTML=tabs.map((t,i)=>btn('nav',icon(i)+t,'',i)).join('')
+ Array.from(nav.children).forEach((button,i)=>button.classList.toggle('active',i===page))
+ if(page===4)showUpdates()
+}
+setInterval(()=>{if($('#clock')&&current())$('#clock').textContent=clock(duration(current()))},1000)
+function context(el){
+ const w=current(),e=w?.items.find(x=>x.id===el.closest('[data-item]')?.dataset.item),s=e?.sets.find(x=>x.id===el.closest('[data-set]')?.dataset.set)
+ return {w,e,s}
+}
+document.oninput=ev=>{
+ const el=ev.target,k=el.dataset.key
+ if(el.id==='q'||el.id==='filter'){
+  query=$('#q').value;filter=$('#filter').selectedIndex?$('#filter').value:''
+  $('#results').innerHTML=listing();if(picker)scrollTo(0,0);return
+ }
+ if(el.id==='unit'){db.settings.unit=el.value;save();return}
+ if(!k||el.closest('form'))return
+ const {w,e,s}=context(el)
+ if(k==='mode'){
+  if(e.sets.some(x=>x.n||x.weight)&&!confirm('切换口径将清空此动作的组数据，继续？'))return render()
+  e.mode=el.selectedIndex;e.sets=[];newSet(e)
+ }else if(k==='notes')(s||e||w).notes=el.value
+ else{
+  s[k]=k==='warm'?!!el.selectedIndex:['side','basis'].includes(k)&&!el.selectedIndex?'':el.value
+  const v=kg(s.weight,s.unit);s.kg=Number.isFinite(v)?v:null
+  if(s.done&&!valid(s,e.mode)){
+   editingCompleted.add(s.id)
+   s.done=false;s.at=null
+   const b=el.closest('[data-set]').querySelector('[data-a=check]');b.setAttribute('aria-pressed','false');b.className='chip';b.textContent='○'
+  }else if(editingCompleted.has(s.id)&&valid(s,e.mode)){
+   editingCompleted.delete(s.id);s.done=true;s.at=now()
+   const b=el.closest('[data-set]').querySelector('[data-a=check]');b.setAttribute('aria-pressed','true');b.className='check';b.textContent='✓'
+  }
+ }
+ save();if(el.tagName==='SELECT')render()
+}
+document.addEventListener('focusout',ev=>{const id=ev.target.closest('[data-set]')?.dataset.set;editingCompleted.delete(id)})
+document.onchange=ev=>{
+ const el=ev.target
+ if(el.id==='file')restore(el)
+ if(el.id==='range'){range=el.value;render()}
+ if(el.classList.contains('threshold')&&Number.isSafeInteger(+el.value)&&+el.value>0){threshold=+el.value;render()}
+}
+modal.onclose=()=>{if(modal.open)return;modal.replaceChildren();if(!picker&&page!==2)query=filter=''}
+document.onclick=async ev=>{
+ const b=ev.target.closest('[data-a]')
+ if(!b)return
+ const {a,id}=b.dataset,{w,e,s}=context(b)
+ const toggle=(set,key)=>set.has(key)?set.delete(key):set.add(key)
+ let dirty=false,top=false
+ switch(a){
+ case 'nav':
+  if(page===+id&&!editing)return
+  document.activeElement?.blur()
+  page=+id;editing=query=filter=picker='';top=true;break
+ case 'update':return checkUpdates(flush)
+ case 'settings':page=4;top=true;break
+ case 'start':case 'past':create(a==='past');dirty=top=true;break
+ case 'time':return times(w)
+ case 'back':editing='';top=true;break
+ case 'month':{
+  const d=new Date(month+'-01T12:00');d.setMonth(d.getMonth()+Number(id));month=date(d).slice(0,7);selected='';break
+ }
+ case 'day':selected=selected===id?'':id;break
+ case 'all':selected='';break
+ case 'edit':editing=id;top=true;break
+ case 'close':return modal.open?modal.close():leavePicker()
+ case 'pick':case 'stats':
+  return openPicker(a==='pick'?'add':'stats')
+ case 'new':return exerciseForm()
+ case 'choose':
+  if(!picker)return exerciseForm(ex(id))
+  if(picker==='stats')statId=id
+  else{add(id);dirty=true}
+  if(dirty)save()
+  leavePicker()
+  if(dirty)main.querySelector('[data-item]:last-of-type')?.scrollIntoView()
+  return
+ case 'archive' :ex(id).archived=!ex(id).archived;modal.close();dirty=true;break
+ case 'json':case 'csv':return download(a)
+ case 'collapse':toggle(collapsed,e.id);break
+ case 'options':toggle(openDetails,s.id);break
+ case 'addSet':newSet(e);dirty=true;break
+ case 'check':
+  if(!s.done&&!valid(s,e.mode))return alert(e.mode===6?'请输入大于零的秒数':'请填写正整数次数'+(weighted(e.mode)?'和非负重量（可填 0）':''))
+  s.done=!s.done;s.at=s.done?now():null;dirty=true;break
+ case 'removeSet':
+  if((s.done||s.notes||s.n||s.weight)&&!confirm('删除这一组？'))return
+  e.sets.splice(e.sets.indexOf(s),1);dirty=true;break
+ case 'removeItem':
+  if(!confirm('删除此动作及全部组？'))return
+  w.items.splice(w.items.indexOf(e),1);dirty=true;break
+ case 'up':case 'down':{
+  const i=w.items.indexOf(e);w.items.splice(i,1);w.items.splice(i+(a==='up'?-1:1),0,e);dirty=true;break
+ }
+ case 'pause':
+  if(paused(w))w.pauses.at(-1)[1]=now()
+  else w.pauses.push([now(),null])
+  dirty=true;break
+ case 'finish':{
+  const count=w.items.flatMap(x=>x.sets).filter(x=>!x.done).length
+  if(count&&!confirm('还有 '+count+' 组未完成。确定丢弃这些组并结束？取消将保留草稿。'))return
+  for(const x of w.items)x.sets=x.sets.filter(y=>y.done)
+  w.end=now();if(paused(w))w.pauses.at(-1)[1]=w.end
+  month=w.date.slice(0,7);selected='';dirty=top=true;break
+ }
+ case 'deleteRow':case 'delete':{
+  const target=a==='deleteRow'?db.workouts.find(x=>x.id===id&&x.end):w
+  if(!target||!confirm('永久删除 '+target.date+' '+wall(target,target.start).slice(11)+' 的训练及所有组？'))return
+  const next={...db,workouts:db.workouts.filter(x=>x!==target)}
+  document.body.inert=true
+  try{await commit(next);db=next}catch{return}finally{document.body.inert=false}
+  editing='';top=a==='delete';break
+ }
+ }
+ if(dirty&&a==='pause'){b.disabled=true;try{await commit()}catch{return}}else if(dirty)save()
+ render()
+ if(top)scrollTo(0,0)
+
+}

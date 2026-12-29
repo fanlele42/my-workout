@@ -1,0 +1,116 @@
+export const modes=['总重量','单侧 / 每只','器械标重','自重','额外负重','助力','计时','史密斯加片','史密斯含杆']
+export const muscles='胸 背 肩 腿 臀 肱二头 肱三头 核心 小腿 前臂'.split(' ')
+export const now=()=>Date.now()
+export function uid(){
+ if(crypto.randomUUID)return crypto.randomUUID()
+ // 局域网 HTTP 预览中无法使用 randomUUID。
+ const bytes=crypto.getRandomValues(new Uint8Array(16))
+ bytes[6]=(bytes[6]&15)|64
+ bytes[8]=(bytes[8]&63)|128
+ return Array.from(bytes,(b,i)=>([4,6,8,10].includes(i)?'-':'')+b.toString(16).padStart(2,'0')).join('')
+}
+export const kg=(v,u)=>v===''?null:Number(v)*(u==='lb'?0.45359237:1)
+export const weighted=m=>m!==3&&m!==6
+export function duration(w,t=now()){
+ return w.override??Math.max(0,Math.floor(((w.end??t)-w.start-w.pauses.reduce((n,[a,b])=>n+(b??t)-a,0))/1000))
+}
+export function valid(s,m){
+ const number=v=>typeof v==='string'&&/^(?:\d+\.?\d*|\.\d+)$/.test(v)&&Number.isFinite(+v)
+ return number(s.n)&&+s.n>0&&(m===6||Number.isSafeInteger(+s.n))&&(!weighted(m)||number(s.weight))
+}
+export function estimate(w,n){return n===1?w:n<=10?w*(1+n/30):null}
+// 只从已结束的会话派生统计，不合并不同侧别、器械或负重口径。
+export function groups(workouts,id,from=''){
+ const out=new Map()
+ for(const w of workouts.filter(w=>w.end&&w.date>=from).sort((a,b)=>a.start-b.start)){
+  for(const e of w.items.filter(e=>e.exercise===id)){
+   for(const s of e.sets.filter(s=>s.done&&!s.warm)){
+    const key=[modes[e.mode],e.profileId,s.side,s.basis].filter(Boolean).join(' · ')
+    if(!out.has(key))out.set(key,{mode:e.mode,sessions:[]})
+    const list=out.get(key).sessions
+    if(list.at(-1)?.w!==w)list.push({w,rows:[]})
+    list.at(-1).rows.push({k:s.kg,n:+s.n,date:w.date,s})
+   }
+  }
+ }
+ return out
+}
+export function metrics(rows,m){
+ const best=fn=>Math.max(...rows.map(fn))
+ const est=rows.map(r=>estimate(r.k,r.n)).filter(v=>v!=null)
+ if(m===6)return {'最长 · 秒':best(r=>r.n)}
+ if(m===3)return {'最多 · 次':best(r=>r.n)}
+ if(m===5)return {'最少助力 · kg':Math.min(...rows.map(r=>r.k)),'最多 · 次':best(r=>r.n)}
+ if(m===4)return {'最大额外负重 · kg':best(r=>r.k),'最多 · 次':best(r=>r.n)}
+ return {'最大重量 · kg':best(r=>r.k),'估算 1RM · kg':est.length?Math.max(...est):null,'训练量 · kg×次':rows.reduce((v,r)=>v+r.k*r.n,0)}
+}
+export function record(rows,m,n){
+ const eligible=rows.filter(r=>r.n>=n)
+ const v=(m===5?Math.min:Math.max)(...eligible.map(r=>r.k))
+ return eligible.filter(r=>r.k===v)
+}
+const normalize=s=>s.toLowerCase().replace(/[\s-]/g,'')
+function near(a,b){
+ if(Math.abs(a.length-b.length)>1)return false
+ let i=0
+ while(i<a.length&&a[i]===b[i])i++
+ return a.slice(i+1)===b.slice(i)||a.slice(i)===b.slice(i+1)||a.slice(i+1)===b.slice(i+1)||a.slice(i)===b[i+1]+b[i]+b.slice(i+2)
+}
+export function search(db,q,muscle='',archive=false){
+ const hits=new Map()
+ for(const w of db.workouts)for(const e of w.items)hits.set(e.exercise,(hits.get(e.exercise)||0)+1)
+ // 单独输入肌群名时沿用筛选优先级，也识别常见同音输入。
+ const typed=normalize(q).replace(/^攻([二三]头)$/,'肱$1')
+ if(!muscle&&muscles.includes(typed))muscle=typed
+ if(typed===muscle)q=''
+ const term=normalize(q)
+ const priority=e=>!muscle||e.primary===muscle?0:e.secondary.indexOf(muscle)+1
+ function score(e){
+  if(!term)return -(hits.get(e.id)||0)
+  const names=[e.zh,e.en,...e.aliases],keys=names.map(normalize)
+  if(keys.slice(0,2).includes(term))return 0
+  if(keys.includes(term))return 1
+  if(keys.some(k=>k.startsWith(term)))return 2
+  if(keys.some(k=>k.includes(term)))return 3
+  let rank=4
+  for(const word of q.toLowerCase().split(/[\s-]+/)){
+   if(keys.some(k=>k.includes(word)))continue
+   if(!/^[a-z]{4,}$/.test(word)||!names.join(' ').toLowerCase().split(/[\s-]+/).some(k=>near(word,k)))return Infinity
+   rank=5
+  }
+  return rank
+ }
+ return db.exercises.filter(e=>(archive||!e.archived)&&(!muscle||[e.primary,...e.secondary].includes(muscle))).map(e=>[score(e),e]).filter(([v])=>isFinite(v)).sort((a,b)=>priority(a[1])-priority(b[1])||a[0]-b[0]).map(a=>a[1])
+}
+export function validate(d){
+ const ids=new Set(),check=b=>{if(!b)throw Error('备份版本、字段或关联数据无效')}
+ const str=v=>typeof v==='string',time=v=>Number.isSafeInteger(v)&&v>0&&v<8640000000000000
+ const unit=u=>['kg','lb'].includes(u),bool=b=>typeof b==='boolean'
+ function base(o){check(str(o.id)&&/^[\w-]+$/.test(o.id)&&!ids.has(o.id)&&str(o.notes));ids.add(o.id)}
+ check(d.schemaVersion===1&&unit(d.settings.unit)&&Array.isArray(d.exercises)&&d.exercises.length&&Array.isArray(d.workouts))
+ for(const e of d.exercises){
+  base(e);check(str(e.zh)&&e.zh.trim()&&str(e.en)&&e.en.trim()&&str(e.equipment)&&Number.isInteger(e.mode)&&modes[e.mode]&&muscles.includes(e.primary)&&Array.isArray(e.secondary)&&e.secondary.every(x=>muscles.includes(x))&&Array.isArray(e.aliases)&&e.aliases.every(str)&&bool(e.archived)&&bool(e.custom))
+ }
+ const refs=new Set(ids)
+ check(d.workouts.filter(w=>w.end===null).length<=1)
+ for(const w of d.workouts){
+  base(w);check(time(w.start)&&(w.end===null||time(w.end)&&w.end>=w.start)&&str(w.zone)&&w.zone.length>0&&Number.isInteger(w.offset)&&Math.abs(w.offset)<=840&&new Date(w.start+w.offset*60000).toISOString().slice(0,10)===w.date&&(w.override===null||Number.isSafeInteger(w.override)&&w.override>=0)&&Array.isArray(w.items)&&Array.isArray(w.pauses))
+  let last=w.start
+  for(const pair of w.pauses){check(Array.isArray(pair)&&pair.length===2);const [a,b]=pair;check(time(a)&&a>=last&&(b===null?!w.end:time(b)&&b>=a&&b<=(w.end??Infinity)));last=b??Infinity}
+  for(const e of w.items){
+   base(e);check(refs.has(e.exercise)&&Number.isInteger(e.mode)&&modes[e.mode]&&Array.isArray(e.sets)&&(e.profileId===null||str(e.profileId)))
+   for(const s of e.sets){
+    base(s);check(str(s.n)&&str(s.weight)&&unit(s.unit)&&bool(s.warm)&&bool(s.done)&&['','左','右','双侧'].includes(s.side)&&['','每侧','合计'].includes(s.basis)&&(!s.done? s.at===null:time(s.at)&&valid(s,e.mode))&&(weighted(e.mode)||s.weight==='')&&s.kg===(weighted(e.mode)&&Number.isFinite(kg(s.weight,s.unit))?kg(s.weight,s.unit):null))
+   }
+  }
+ }
+ return d
+}
+export function csv(d){
+ const lines=[['日期','会话','动作','English','口径','组','重量','单位','kg','次数','秒','完成','热身','侧','次数口径','训练备注','动作备注','组备注']]
+ for(const w of d.workouts)for(const e of w.items){
+  const a=d.exercises.find(x=>x.id===e.exercise)
+  e.sets.forEach((s,i)=>lines.push([w.date,w.id,a.zh,a.en,modes[e.mode],i+1,s.weight,s.unit,s.kg,e.mode===6?'':s.n,e.mode===6?s.n:'',s.done,s.warm,s.side,s.basis,w.notes,e.notes,s.notes]))
+ }
+ return '\ufeff'+lines.map(row=>row.map(x=>'"'+String(x??'').replace(/^([\s\u0000-\u001f]*[=+@＝＋＠－-]|[\t\r\n])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\r\n')
+}
