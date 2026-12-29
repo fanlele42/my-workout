@@ -1,5 +1,9 @@
+import {regions,validMapping,ranked,validHalfLives} from './muscles.mjs'
+import {library} from './library.mjs'
+export const muscles=regions.map(r=>r.zh)
+const baseline=new Map(library.map(e=>[e.id,e]))
 export const modes=['总重量','单侧 / 每只','器械标重','自重','额外负重','助力','计时','史密斯加片','史密斯含杆']
-export const muscles='胸 背 肩 腿 臀 肱二头 肱三头 核心 小腿 前臂'.split(' ')
+const legacy='胸 背 肩 腿 臀 肱二头 肱三头 核心 小腿 前臂'.split(' ')
 export const now=()=>Date.now()
 export function uid(){
  if(crypto.randomUUID)return crypto.randomUUID()
@@ -61,11 +65,22 @@ export function search(db,q,muscle='',archive=false){
  for(const w of db.workouts)for(const e of w.items)hits.set(e.exercise,(hits.get(e.exercise)||0)+1)
  // 单独输入肌群名时沿用筛选优先级，也识别常见同音输入。
  const typed=normalize(q).replace(/^攻([二三]头)$/,'肱$1')
- if(!muscle&&muscles.includes(typed))muscle=typed
- if(typed===muscle)q=''
- const term=normalize(q)
- const priority=e=>!muscle||e.primary===muscle?0:e.secondary.indexOf(muscle)+1
+ const find=name=>regions.find(r=>[r.id,r.zh,r.en].some(x=>normalize(x)===name)||r.zh.replace(/肌群?$|肌$/,'')===name)
+ const exact=typed&&find(typed)
+ const broad={肩:'前中后',背:'背上下菱竖',腿:'股腘收腿',臀:'臀侧',核心:'腹斜'}
+ const filter=find(normalize(muscle))
+ const codes=Object.hasOwn(broad,typed)?broad[typed]:''
+ const targets=exact?[exact]:codes?regions.filter(r=>codes.includes(r.code)):typed.length>=2?regions.filter(r=>normalize(r.en).includes(typed)||r.zh.includes(typed)):[]
+ const term=targets.length?'':normalize(q)
+ const weight=(e,r)=>e.muscleContributions.find(x=>x.muscleId===r.id)?.weight||0
+ const priority=e=>filter?-weight(e,filter):targets.length?-Math.max(...targets.map(r=>weight(e,r))):0
+ function matches(e){
+  if(muscle==='待确认'&&ranked(e).length)return false
+  if(filter&&!weight(e,filter))return false
+  return !targets.length||targets.some(r=>weight(e,r))
+ }
  function score(e){
+  if(!term&&typed&&e.aliases.some(a=>normalize(a)===typed))return -Number.MAX_VALUE
   if(!term)return -(hits.get(e.id)||0)
   const names=[e.zh,e.en,...e.aliases],keys=names.map(normalize)
   if(keys.slice(0,2).includes(term))return 0
@@ -80,16 +95,38 @@ export function search(db,q,muscle='',archive=false){
   }
   return rank
  }
- return db.exercises.filter(e=>(archive||!e.archived)&&(!muscle||[e.primary,...e.secondary].includes(muscle))).map(e=>[score(e),e]).filter(([v])=>isFinite(v)).sort((a,b)=>priority(a[1])-priority(b[1])||a[0]-b[0]).map(a=>a[1])
+ return db.exercises.filter(e=>(archive||!e.archived)&&matches(e)).map(e=>[score(e),e]).filter(([v])=>isFinite(v)).sort((a,b)=>priority(a[1])-priority(b[1])||a[0]-b[0]).map(a=>a[1])
+}
+// 保留 v1 的粗标签供人工复核。只给未改分类的内置动作套用预设。
+export function upgrade(d){
+ if(d.schemaVersion!==1)return validate(d)
+ for(const w of d.workouts)for(const item of w.items)for(const s of item.sets){
+  if(s.at===undefined)s.at=null
+  if(s.warm===undefined){s.warm=false;s.assumedFormal=true}
+  if(s.rir===undefined)s.rir=null
+ }
+ validate(d)
+ for(const e of d.exercises){
+  const original=baseline.get(e.id)
+  const unchanged=!e.custom&&original&&original.primary===e.primary&&JSON.stringify(original.secondary)===JSON.stringify(e.secondary)
+  e.muscleContributions=unchanged?structuredClone(original.muscleContributions):[]
+  if(!unchanged)e.legacyMuscles=[e.primary,...e.secondary]
+  delete e.primary
+  delete e.secondary
+ }
+ d.schemaVersion=2
+ return validate(d)
 }
 export function validate(d){
  const ids=new Set(),check=b=>{if(!b)throw Error('备份版本、字段或关联数据无效')}
  const str=v=>typeof v==='string',time=v=>Number.isSafeInteger(v)&&v>0&&v<8640000000000000
  const unit=u=>['kg','lb'].includes(u),bool=b=>typeof b==='boolean'
  function base(o){check(str(o.id)&&/^[\w-]+$/.test(o.id)&&!ids.has(o.id)&&str(o.notes));ids.add(o.id)}
- check(d.schemaVersion===1&&unit(d.settings.unit)&&Array.isArray(d.exercises)&&d.exercises.length&&Array.isArray(d.workouts))
+ check([1,2].includes(d.schemaVersion)&&unit(d.settings.unit)&&validHalfLives(d.settings.halfLives)&&Array.isArray(d.exercises)&&d.exercises.length&&Array.isArray(d.workouts))
  for(const e of d.exercises){
-  base(e);check(str(e.zh)&&e.zh.trim()&&str(e.en)&&e.en.trim()&&str(e.equipment)&&Number.isInteger(e.mode)&&modes[e.mode]&&muscles.includes(e.primary)&&Array.isArray(e.secondary)&&e.secondary.every(x=>muscles.includes(x))&&Array.isArray(e.aliases)&&e.aliases.every(str)&&bool(e.archived)&&bool(e.custom))
+  base(e);check(str(e.zh)&&e.zh.trim()&&str(e.en)&&e.en.trim()&&str(e.equipment)&&Number.isInteger(e.mode)&&modes[e.mode]&&(d.schemaVersion===1
+   ?legacy.includes(e.primary)&&Array.isArray(e.secondary)&&e.secondary.every(x=>legacy.includes(x))
+   :validMapping(e.muscleContributions)&&(!e.legacyMuscles||Array.isArray(e.legacyMuscles)&&e.legacyMuscles.every(x=>legacy.includes(x))))&&Array.isArray(e.aliases)&&e.aliases.every(str)&&bool(e.archived)&&bool(e.custom))
  }
  const refs=new Set(ids)
  check(d.workouts.filter(w=>w.end===null).length<=1)
@@ -100,17 +137,17 @@ export function validate(d){
   for(const e of w.items){
    base(e);check(refs.has(e.exercise)&&Number.isInteger(e.mode)&&modes[e.mode]&&Array.isArray(e.sets)&&(e.profileId===null||str(e.profileId)))
    for(const s of e.sets){
-    base(s);check(str(s.n)&&str(s.weight)&&unit(s.unit)&&bool(s.warm)&&bool(s.done)&&['','左','右','双侧'].includes(s.side)&&['','每侧','合计'].includes(s.basis)&&(!s.done? s.at===null:time(s.at)&&valid(s,e.mode))&&(weighted(e.mode)||s.weight==='')&&s.kg===(weighted(e.mode)&&Number.isFinite(kg(s.weight,s.unit))?kg(s.weight,s.unit):null))
+    base(s);check((d.schemaVersion===1||s.rir===null||Number.isInteger(s.rir)&&s.rir>=0&&s.rir<=6)&&str(s.n)&&str(s.weight)&&unit(s.unit)&&bool(s.warm)&&bool(s.done)&&['','左','右','双侧'].includes(s.side)&&['','每侧','合计'].includes(s.basis)&&(!s.done? s.at===null:(s.at===null||time(s.at))&&valid(s,e.mode))&&(weighted(e.mode)||s.weight==='')&&s.kg===(weighted(e.mode)&&Number.isFinite(kg(s.weight,s.unit))?kg(s.weight,s.unit):null))
    }
   }
  }
  return d
 }
 export function csv(d){
- const lines=[['日期','会话','动作','English','口径','组','重量','单位','kg','次数','秒','完成','热身','侧','次数口径','训练备注','动作备注','组备注']]
+ const lines=[['日期','会话','动作','English','口径','组','重量','单位','kg','次数','秒','完成','热身','侧','次数口径','训练备注','动作备注','组备注','RIR']]
  for(const w of d.workouts)for(const e of w.items){
   const a=d.exercises.find(x=>x.id===e.exercise)
-  e.sets.forEach((s,i)=>lines.push([w.date,w.id,a.zh,a.en,modes[e.mode],i+1,s.weight,s.unit,s.kg,e.mode===6?'':s.n,e.mode===6?s.n:'',s.done,s.warm,s.side,s.basis,w.notes,e.notes,s.notes]))
+  e.sets.forEach((s,i)=>lines.push([w.date,w.id,a.zh,a.en,modes[e.mode],i+1,s.weight,s.unit,s.kg,e.mode===6?'':s.n,e.mode===6?s.n:'',s.done,s.warm,s.side,s.basis,w.notes,e.notes,s.notes,s.rir??'']))
  }
  return '\ufeff'+lines.map(row=>row.map(x=>'"'+String(x??'').replace(/^([\s\u0000-\u001f]*[=+@＝＋＠－-]|[\t\r\n])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\r\n')
 }

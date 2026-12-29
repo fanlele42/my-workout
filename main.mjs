@@ -1,11 +1,14 @@
+import {enableMenus} from './menus.mjs'
+import {heatView,halfLifeSheet} from './heat.mjs'
+import {regions,byId,ranked,weights,defaultHours,hourChoices} from './muscles.mjs'
 import {updateCard,showUpdates,checkUpdates} from './updates.mjs'
 import {enableTimeline,enableSheet} from './gestures.mjs'
 import {demoCard,animateDemo} from './demo.mjs'
 import {library} from './library.mjs'
-import {uid,now,kg,valid,weighted,duration,validate,search,muscles,modes,csv} from './core.mjs'
+import {uid,now,kg,valid,weighted,duration,upgrade,search,muscles,modes,csv} from './core.mjs'
 import {statistics} from './stats.mjs'
 const $=q=>document.querySelector(q),main=$('main'),modal=$('dialog')
-enableTimeline(main);enableSheet(modal)
+enableTimeline(main);enableSheet(modal);enableMenus()
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;').replaceAll('>','&gt;')
 const btn=(a,t,c='',id='')=>`<button class="${c}" ${a==='check'?'aria-label="标记完成" aria-pressed="'+(c==='check')+'"':''} data-a="${a}" data-id="${esc(id)}">${t}</button>`
 const opts=(list,value)=>list.map(x=>`<option ${value===x?'selected':''}>${esc(x)}</option>`).join('')
@@ -19,7 +22,8 @@ const clock=n=>[Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(pad).join(':')
 const show=n=>Number(n.toFixed(3))
 const icons=['M3 9v6m3-9v12m0-6h12m0-6v12m3-9v6','M4 5h16v16H4zM8 3v4m8-4v4M4 10h16M8 15h3','M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z','M4 19v-5m6 5V9m6 10V4m5 15H2','M3 6h5m4 0h9M8 4h4v4H8zM3 17h10m4 0h4m-8-2h4v4h-4z']
 const icon=(i,size=24)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="${icons[i]}"/></svg>`
-const tabs=['今日训练','历史记录','动作库','进步统计']
+icons.push('M2 12h5l3-9 4 18 3-9h5')
+const tabs=['今日训练','历史记录','动作库','进步统计',null,'肌群疲劳']
 let db,store,revision=0,failed=false,page=0,selected='',month=today().slice(0,7),editing='',picker='',statId='',range='全部',threshold=10,query='',filter=''
 const editingCompleted=new Set(),collapsed=new Set(),openDetails=new Set()
 const ex=id=>db.exercises.find(e=>e.id===id)
@@ -52,7 +56,7 @@ request.onsuccess=()=>{
  log.onsuccess=()=>{
   revision=r.result??0
   try{
-   db=log.result?validate(log.result):{schemaVersion:1,exercises:library,settings:{unit:'kg'},workouts:[]}
+   db=log.result?upgrade(log.result):{schemaVersion:2,exercises:library.map(({primary,secondary,...rest})=>rest),settings:{unit:'kg'},workouts:[]}
    if(!log.result)save()
    render()
   }catch{ $('#error').textContent='读取失败，原数据已保留。' }
@@ -96,10 +100,19 @@ function history(){
 }
 function listing(){
  const rows=search(db,query,filter,picker!=='add')
- return rows.length?rows.map(e=>btn('choose',`<div class="row between"><span>${esc(e.zh)}${e.archived?' · 已归档':''}<small>${esc(e.en)}</small></span><small class="muscle-pair">${[e.primary,e.secondary.find(x=>x!==e.primary)].filter(Boolean).join(' · ')}</small></div>`,'entry',e.id)).join(''):empty('没有匹配的动作')
+ return rows.length?rows.map(e=>btn('choose',`<div class="row between"><span>${esc(e.zh)}${e.archived?' · 已归档':''}<small>${esc(e.en)}</small></span><small class="muscle-pair">${ranked(e).slice(0,2).map(r=>byId.get(r.muscleId).zh).join('<br>')||'待确认'}</small></div>`,'entry',e.id)).join(''):empty('没有匹配的动作')
 }
+document.addEventListener('beforetoggle',ev=>{
+ const menu=ev.target
+ if(menu.id!=='muscleMenu'||ev.newState!=='open')return
+ const box=$('#filter').getBoundingClientRect()
+ menu.style.top=(box.bottom+5)+'px'
+ menu.style.right=(innerWidth-box.right)+'px'
+ menu.style.maxHeight=Math.max(110,innerHeight-box.bottom-25)+'px'
+},true)
 function libraryView(){
- const filters=`<div class="filters"><input id="q" type="search" placeholder="搜索中文、英文或别名" value="${esc(query)}"><select aria-label="肌群" id="filter">${opts(['全部',...muscles],filter)}</select></div>`
+ const filters=`<div class="filters"><input id="q" type="search" placeholder="动作或肌群" value="${esc(query)}"><button type="button" aria-label="筛选肌群" popovertarget="muscleMenu" id="filter">${filter||'全部'}</button>
+ <div id="muscleMenu" class="roundMenu" popover>${['全部',...muscles,'待确认'].map((v,i)=>btn('muscle',v,'',i?v:'').replace('<button ',`<button aria-pressed="${v===(filter||'全部')}" `)).join('')}</div></div>`
  const list=`${picker!=='stats'?btn('new','＋ 自定义动作','block'):''}<section class="list" id="results">${listing()}</section>`
  return picker?`<div class="picker-top"><header><h2>选择动作</h2>${btn('close','关闭')}</header>${filters}</div>${list}`:filters+list
 }
@@ -119,15 +132,27 @@ function leavePicker(){
  scrollTo(0,previousScroll)
 }
 document.addEventListener('keydown',event=>{
- if(event.key==='Escape'&&picker&&!modal.open)leavePicker()
+ if(event.key==='Escape'&&!document.querySelector('.roundMenu:popover-open')&&picker&&!modal.open)leavePicker()
 })
 function popup(html){modal.innerHTML=html;if(!modal.open)modal.showModal();modal.scrollTop=0}
+function mappingEditor(e){
+ const active=e?ranked(e):[]
+ const other=regions.filter(r=>!active.some(x=>x.muscleId===r.id))
+ function row({id,zh,en},value=0){
+  return `<label class="contribution"><span>${zh}<small>${en}</small></span>
+   <select aria-label="${zh}" data-region="${id}">${weights.map((v,i)=>`<option value="${v}" ${value===v?'selected':''}>${['主练 1','协同 0.5','次要 0.25','不计 0'][i]}</option>`).join('')}</select></label>`
+ }
+ return `<section class="mapping"><h2>肌群贡献</h2>
+ <small>${active.length?'修改后，历史刺激按新权重重算。':'待确认 · 未配置的组将单独标记。'}${e?.legacyMuscles?.length?'原分类：'+esc(e.legacyMuscles.join('、')):''}</small>
+ ${active.map(x=>row(byId.get(x.muscleId),x.weight)).join('')}
+ ${other.length?`<details ${active.length?'':'open'}><summary>选择其他肌群</summary>${other.map(r=>row(r)).join('')}</details>`:''}</section>`
+}
 function exerciseForm(e){
  const locked=e&&!e.custom
  popup(`<header class="sheet-title" tabindex="-1" autofocus><h2>${e?'动作详情':'自定义动作'}</h2>${btn('close','关闭')}</header>${demoCard(e,esc)}<form id="exercise" data-id="${e?.id||''}"><section><fieldset style="border:0;padding:0" ${locked?'disabled':''}>
- ${[['zh','中文名'],['en','英文名'],['aliases','别名（逗号分隔）'],['equipment','器械'],['secondary','次要肌群（逗号分隔）'],['notes','备注']].map(([k,t])=>`<label>${t}${input(k,e?.[k],t)}</label>`).join('')}
- </fieldset><label>主要肌群<select id="primary">${opts(muscles,e?.primary)}</select></label><label>默认负重方式<select id="mode">${opts(modes,modes[e?.mode])}</select></label></section>
- <button class="primary">保存动作</button></form>${e?.custom?btn('archive',e.archived?'取消归档':'归档动作','red block',e.id):''}`)
+ ${[['zh','中文名'],['en','英文名'],['aliases','别名（逗号分隔）'],['equipment','器械'],['notes','备注']].map(([k,t])=>`<label>${t}${input(k,e?.[k],t)}</label>`).join('')}
+ </fieldset><label>默认负重方式<select id="mode">${opts(modes,modes[e?.mode])}</select></label></section>
+ ${mappingEditor(e)}<button class="primary">保存动作</button></form>${e?.custom?btn('archive',e.archived?'取消归档':'归档动作','red block',e.id):''}`)
  animateDemo(e?.id)
 }
 document.onsubmit=async event=>{
@@ -135,10 +160,11 @@ document.onsubmit=async event=>{
  const f=event.target,id=f.dataset.id
  if(f.id==='times')return correctTime(f)
  const data=Object.fromEntries([...f.querySelectorAll('input')].map(el=>[el.dataset.key,el.value.trim()]))
- for(const k of ['aliases','secondary'])data[k]=data[k].split(/[,，、]/).map(x=>x.trim()).filter(Boolean)
- if(!data.zh||!data.en||data.secondary.some(x=>!muscles.includes(x)))return alert('请填写中英文名。可选肌群为 '+muscles.join('、'))
+ data.aliases=data.aliases.split(/[,，、]/).map(x=>x.trim()).filter(Boolean)
+ if(!data.zh||!data.en)return alert('请填写中英文名')
+ const muscleContributions=[...f.querySelectorAll('[data-region]')].filter(x=>+x.value).map(x=>({muscleId:x.dataset.region,weight:+x.value}))
  const e=ex(id)||{id:uid(),custom:true,archived:false,createdAt:now()}
- Object.assign(e,e.custom?data:{},{primary:$('#primary').value,mode:$('#mode').selectedIndex,updatedAt:now()})
+ Object.assign(e,e.custom?data:{},{muscleContributions,mode:$('#mode').selectedIndex,updatedAt:now()})
  if(!id)db.exercises.push(e)
  if(picker==='add')add(e.id)
  else if(!id){query=data.zh;filter=''}
@@ -173,7 +199,7 @@ function correctTime(f){
 }
 function newSet(e){
  const prev=e.sets.at(-1)
- e.sets.push({id:uid(),notes:'',done:false,at:null,warm:false,n:prev?.n??'',weight:prev?.weight??'',kg:prev?.kg??null,unit:prev?.unit??db.settings.unit,side:prev?.side??'',basis:prev?.basis??''})
+ e.sets.push({id:uid(),notes:'',done:false,at:null,warm:false,rir:null,n:prev?.n??'',weight:prev?.weight??'',kg:prev?.kg??null,unit:prev?.unit??db.settings.unit,side:prev?.side??'',basis:prev?.basis??''})
 }
 function add(id){
  const e={id:uid(),exercise:id,notes:'',mode:ex(id).mode,profileId:null,barKg:null,sets:[]}
@@ -199,15 +225,17 @@ function setRow(e,s,i,last){
  const ref=last&&last.side===s.side&&last.basis===s.basis?(weight?show(last.kg/(s.unit==='lb'?.45359237:1))+'×':'')+last.n+(time?'秒':''):'—'
  const num=(key,decimal)=>`<input data-key="${key}" inputmode="${decimal?'decimal':'numeric'}" aria-label="${key==='weight'?'重量':time?'秒':'次数'}" placeholder="—" value="${esc(s[key])}">`
  return `<div data-set="${s.id}"><div class="set">
- ${btn('options',s.warm?'热'+(i+1):i+1,'mini')}<small>${esc(ref)}</small>
+ ${btn('options',`<b>${i+1}</b><span>${s.warm?'热身':'正式'}</span>`,'setKind'+(s.warm?' warm':''))}<small>${esc(ref)}</small>
  ${weight?num('weight',true):'<small>—</small>'}${num('n',time)}
+ ${s.warm?'<small>—</small>':`<select aria-label="RIR" title="还能做几次，0 为力竭" class="rir ${s.rir==null?'defaultRir':''}" data-key="rir"><option value="" ${s.rir==null?'selected':''}>2*</option>${[0,1,2,3,4,5,6].map(n=>`<option value="${n}" ${s.rir===n?'selected':''}>${n}</option>`).join('')}</select>`}
  ${btn('check',s.done?'✓':'○',s.done?'check':'chip')}</div>
  <div class="more" ${openDetails.has(s.id)?'':'hidden'}>
  <div class="row">${weight?`<select aria-label="单位" data-key="unit">${opts(['kg','lb'],s.unit)}</select>`:''}
  <select aria-label="组类型" data-key="warm">${opts(['正式组','热身组'],s.warm?'热身组':'正式组')}</select>${btn('removeSet','删除','red mini')}</div>
+ ${s.warm?'':'<small>RIR 表示还能做几次，0 为力竭。2* 为默认值。</small>'}
  <div class="row"><select data-key="side">${opts(['侧别未指定','左','右','双侧'],s.side)}</select><select data-key="basis">${opts(['次数未指定','每侧','合计'],s.basis)}</select></div></div>
  ${openDetails.has(s.id)||s.notes?input('notes',s.notes,'组备注'):''}
- <small>${[weight?s.unit:'',s.side,s.basis].filter(Boolean).join(' · ')}</small></div>`
+ <small>${[weight?s.unit:'',s.side,s.basis,s.assumedFormal?'旧记录按正式组计':''].filter(Boolean).join(' · ')}</small></div>`
 }
 function itemView(w,e,i){
  const a=ex(e.exercise),last=previous(w,e)
@@ -215,7 +243,7 @@ function itemView(w,e,i){
  ${collapsed.has(e.id)?'':`
  ${details(e.id,'动作设置',`<select aria-label="负重方式" data-key="mode">${opts(modes,modes[e.mode])}</select><div class="row">${i?btn('up','上移'):''}${i<w.items.length-1?btn('down','下移'):''}</div>`)}
  ${input('notes',e.notes,'动作备注')}
- <div class="set sub space"><span>组</span><span>上次</span><span>${weighted(e.mode)?'重量':'—'}</span><span>${e.mode===6?'秒':'次数'}</span><span>完成</span></div>
+ <div class="set sub space"><span>组</span><span>上次</span><span>${weighted(e.mode)?'重量':'—'}</span><span>${e.mode===6?'秒':'次数'}</span><span>RIR</span><span>完成</span></div>
  ${e.sets.map((s,j)=>setRow(e,s,j,last[j])).join('')}
  ${btn('addSet','＋ 添加组','soft space')}
  ${btn('removeItem','删除动作','red block mini')}`}</section>`
@@ -243,7 +271,7 @@ function download(format){
 async function restore(el){
  try{
   const file=el.files[0];if(!file)return
-  const data=validate(JSON.parse(await file.text()))
+  const data=upgrade(JSON.parse(await file.text()))
   if(typeof data.exportedAt!=='string'||!Number.isFinite(Date.parse(data.exportedAt)))throw Error()
   if(!confirm(`备份含 ${data.exercises.length} 个动作、${data.workouts.length} 次训练。将覆盖当前全部记录，建议先导出 JSON。确定替换？`))return
   document.body.inert=true
@@ -255,23 +283,45 @@ function render(){
  const w=current()
  const title=editing?'训练详情':tabs[page]||'设置'
  main.innerHTML=`<header><div><h1>${title}</h1>${page===0?'<small>'+new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})+'</small>':''}</div>${editing?btn('back','返回'):page===4?btn('nav','完成','',0):btn('settings',icon(4,20)+'设置','settings-link')}</header>`+
- (editing?workout(w):page===0?w?workout(w):home():page===1?history():page===2?libraryView():page===3?statistics(db,statId,range,threshold,{esc,btn,opts,empty,show,today,date}):settings())
+ (editing?workout(w):page===5?heatView(db):page===0?w?workout(w):home():page===1?history():page===2?libraryView():page===3?statistics(db,statId,range,threshold,{esc,btn,opts,empty,show,today,date}):settings())
  const nav=$('nav')
- if(!nav.childElementCount)nav.innerHTML=tabs.map((t,i)=>btn('nav',icon(i)+t,'',i)).join('')
- Array.from(nav.children).forEach((button,i)=>button.classList.toggle('active',i===page))
+ if(!nav.childElementCount)nav.innerHTML=[5,0,1,2,3].map(i=>btn('nav',icon(i)+tabs[i],'',i)).join('')
+ Array.from(nav.children).forEach((button)=>button.classList.toggle('active',+button.dataset.id===page))
  if(page===4)showUpdates()
 }
+function refreshHeat(){
+ if(page===5&&!editing&&!picker&&!document.hidden&&!main.querySelector('details[open]'))render()
+}
+setInterval(refreshHeat,60000)
+document.addEventListener('visibilitychange',refreshHeat)
 setInterval(()=>{if($('#clock')&&current())$('#clock').textContent=clock(duration(current()))},1000)
 function context(el){
  const w=current(),e=w?.items.find(x=>x.id===el.closest('[data-item]')?.dataset.item),s=e?.sets.find(x=>x.id===el.closest('[data-set]')?.dataset.set)
  return {w,e,s}
 }
+function changeLife(id,hours){
+ if(id&&(!byId.has(id)||!hourChoices.includes(hours)))return
+ const overrides={...db.settings.halfLives}
+ for(const key of id?[id]:byId.keys()){
+  const value=id?hours:defaultHours[key]
+  if(value===defaultHours[key])delete overrides[key]
+  else overrides[key]=value
+  const select=$('#life-'+key)
+  select.value=String(value)
+  select.nextElementSibling.disabled=value===defaultHours[key]
+ }
+ db.settings.halfLives=overrides
+ delete db.settings.halfLife
+ save()
+ render()
+}
 document.oninput=ev=>{
  const el=ev.target,k=el.dataset.key
- if(el.id==='q'||el.id==='filter'){
-  query=$('#q').value;filter=$('#filter').selectedIndex?$('#filter').value:''
+ if(el.id==='q'){
+  query=$('#q').value
   $('#results').innerHTML=listing();if(picker)scrollTo(0,0);return
  }
+ if(el.dataset.life)return changeLife(el.dataset.life,+el.value)
  if(el.id==='unit'){db.settings.unit=el.value;save();return}
  if(!k||el.closest('form'))return
  const {w,e,s}=context(el)
@@ -280,7 +330,8 @@ document.oninput=ev=>{
   e.mode=el.selectedIndex;e.sets=[];newSet(e)
  }else if(k==='notes')(s||e||w).notes=el.value
  else{
-  s[k]=k==='warm'?!!el.selectedIndex:['side','basis'].includes(k)&&!el.selectedIndex?'':el.value
+  if(k==='warm')delete s.assumedFormal
+  s[k]=k==='rir'?(el.selectedIndex?Number(el.value):null):k==='warm'?!!el.selectedIndex:['side','basis'].includes(k)&&!el.selectedIndex?'':el.value
   const v=kg(s.weight,s.unit);s.kg=Number.isFinite(v)?v:null
   if(s.done&&!valid(s,e.mode)){
    editingCompleted.add(s.id)
@@ -308,10 +359,26 @@ document.onclick=async ev=>{
  const toggle=(set,key)=>set.has(key)?set.delete(key):set.add(key)
  let dirty=false,top=false
  switch(a){
+ case 'lives':return popup(halfLifeSheet(db.settings))
+ case 'resetLife':return changeLife(id,defaultHours[id])
+ case 'resetLives':
+  if(confirm('恢复全部 20 个肌群的默认半衰期？训练记录会保留。'))changeLife()
+  return
+ case 'muscle':{
+  filter=id
+  const menu=$('#muscleMenu')
+  menu.hidePopover()
+  for(const option of menu.children)option.setAttribute('aria-pressed',option===b)
+  $('#filter').textContent=id||'全部'
+  $('#results').innerHTML=listing()
+  scrollTo(0,0)
+  return
+ }
  case 'nav':
   if(page===+id&&!editing)return
   document.activeElement?.blur()
   page=+id;editing=query=filter=picker='';top=true;break
+ case 'allStimuli':statId='';break
  case 'update':return checkUpdates(flush)
  case 'settings':page=4;top=true;break
  case 'start':case 'past':create(a==='past');dirty=top=true;break

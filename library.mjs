@@ -1,4 +1,5 @@
 // 分组标题依次指定主肌群、器械、负重模式、次要肌群。组代码与行号为永久 ID，新增动作只在组尾追加。
+import {initial} from './muscles.mjs'
 const data=`
 #ca 胸 固定器械 2 肱三头 肩
 器械胸推|Machine Chest Press|胸推,坐姿推胸
@@ -320,6 +321,6 @@ export const library=data.trim().slice(1).split('\n#').flatMap(group=>{
  const [prefix,primary,equipment,m,...secondary]=header.split(' ')
  return lines.map((line,i)=>{
   const [zh,en,...aliases]=line.replaceAll(',','|').split('|')
-  return {id:prefix+i,zh,en,aliases,primary,secondary,equipment,mode:+m,notes:'',custom:false,archived:false}
+  return {id:prefix+i,muscleContributions:initial(prefix+i),zh,en,aliases,primary,secondary,equipment,mode:+m,notes:'',custom:false,archived:false}
  })
 })

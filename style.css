@@ -45,7 +45,7 @@ header{margin-bottom:16px}
 .grid button{position:relative;min-width:0;padding:0}
 .dot:after{content:'';position:absolute;bottom:3px;left:calc(50% - 2.5px);width:5px;height:5px;border-radius:100%;background:currentColor}
 .selected,.check{background:var(--fill);color:white}
-.set{display:grid;grid-template-columns:44px minmax(44px,1fr) 1fr 1fr 44px;align-items:center;text-align:center;gap:4px}
+.set{display:grid;grid-template-columns:44px minmax(36px,1fr) 1.28fr 1fr 44px 44px;align-items:center;text-align:center;gap:4px}
 .set input{text-align:center;padding:4px}
 .set small{font-size:12px}
 .set button{padding:0}
@@ -55,7 +55,6 @@ dialog{border:0;border-radius:22px 22px 0 0;background:var(--bg);color:inherit;p
 dialog::backdrop{background:#0005}
 body:has(dialog[open]){overflow:hidden}
 .filters{position:sticky;top:0;background:var(--bg);padding:4px 0;z-index:1}
-.filters select{width:88px}
 #error:not(:empty){position:sticky;top:0;background:var(--red);color:white;padding:12px;z-index:3}
 .stat{font-size:21px;font-weight:650}
 .block{display:block;width:100%}
@@ -68,15 +67,14 @@ input[type=datetime-local]{display:block;max-width:100%;appearance:none}
 @media(max-width:360px){.calendar{margin-inline:-6px}.grid button{min-width:44px}.clock{font-size:30px}.stat{font-size:18px}.set{gap:2px}}
 
 .set input:focus::placeholder{opacity:0}
-/* 统一下拉箭头的内边距，保留系统选择器。 */
+/* 圆角选择器，保留 44px 触控高度。 */
 select{
- -webkit-appearance:none;appearance:none;padding-inline:12px 34px;
+ -webkit-appearance:none;appearance:none;padding-inline:12px 34px;border-radius:999px;
  background-image:linear-gradient(45deg,transparent 40%,var(--muted) 41% 60%,transparent 61%),
                   linear-gradient(-45deg,transparent 40%,var(--muted) 41% 60%,transparent 61%);
  background-position:right 18px center,right 13px center;
  background-size:6px 6px;background-repeat:no-repeat;
 }
-.filters select{flex:0 0 104px}
 .more button{flex-shrink:0}
 @media(forced-colors:active){select{appearance:auto;background-image:none}}
 /* 选择动作独占页面。标题和筛选栏一起吸顶，列表使用浏览器原生滚动。 */
@@ -115,3 +113,51 @@ dialog [data-a=close]:focus:not(:focus-visible){outline:none}
 dialog.dragging{transition:none}
 @media(prefers-reduced-motion:no-preference){dialog:not(.dragging){transition:transform .16s ease-out}}
 #updateStatus:not(:empty){margin-top:10px}
+#filter{flex:0 0 auto;min-width:92px;max-width:146px;padding:0 14px;border-radius:24px;font-size:14px;color:var(--ink);background:var(--card);font-weight:500;display:flex;gap:10px;align-items:center;justify-content:space-between}
+#filter::after{content:"";width:7px;height:7px;border:solid var(--muted);border-width:0 1.7px 1.7px 0;transform:translateY(-2px) rotate(45deg)}
+.roundMenu{position:fixed;inset:auto;margin:0;width:184px;border:1px solid var(--line);border-radius:22px;background:var(--card);box-shadow:0 8px 34px #0002;overflow-y:auto;overscroll-behavior:contain;padding:6px;max-height:60dvh;scrollbar-width:none}
+.roundMenu button{display:flex;gap:10px;align-items:center;justify-content:space-between;width:100%;padding:0 13px;font-size:15px;font-weight:400;color:var(--ink);border-radius:16px}
+.roundMenu button[aria-pressed=true]{background:var(--tint);color:var(--blue);font-weight:550}
+.roundMenu button[aria-pressed=true]::after{content:"✓"}
+.muscle-pair{text-align:right;line-height:1.55}
+.contribution,.stimulus{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding:9px 0;margin:0;color:var(--ink);font-size:15px}
+.contribution select{flex:0 0 138px;margin:0}
+.mapping>small,.stimulus:last-of-type{margin-bottom:10px}
+.stimulus b{color:var(--blue);font-weight:550}
+label[hidden]{display:none}
+nav button{padding-inline:1px;white-space:nowrap}
+.setKind{line-height:1.15;font-weight:400}
+.setKind b,.setKind span{display:block}
+.setKind span{font-size:11px;margin-top:2px;color:var(--muted)}
+.setKind.warm{background:#ff98001f;color:#ac5200}
+.setKind.warm span{color:inherit;font-weight:650}
+.set .rir{padding:0 11px 0 1px;text-align:center;text-align-last:center;background-size:4px 4px;background-position:right 9px center,right 6px center}
+.defaultRir{color:var(--muted)}
+.heat{--body:#e6eaf0;--rest:#c3cdda}
+.figures{display:flex;justify-content:center;gap:6%;margin:0 auto;max-width:385px}
+.figures figure{flex:1;margin:0;text-align:center;color:var(--muted);font-size:13px}
+.figures svg{display:block;width:100%;margin-bottom:6px}
+.scale{display:flex;align-items:center;justify-content:center;gap:3px;color:var(--muted);font-size:12px;margin:16px auto 8px}
+.scale i{width:10%;height:7px;border-radius:6px}
+.scale i:first-child{margin-left:6px}
+.scale i:last-child{margin-right:6px}
+.load{display:grid;grid-template-columns:7em 1fr 4em;align-items:center;gap:8px;font-size:14px;min-height:42px}
+.load div{background:var(--bg);border-radius:6px}
+.load i{display:block;height:7px;min-width:3px;border-radius:6px}
+.load b{text-align:right;font-weight:550}
+@media(prefers-color-scheme:dark){
+ .heat{--body:#373a42;--rest:#575e69}
+ .setKind.warm{color:#ffb45f}
+}
+
+.lifeLink{display:block;margin:4px auto -10px;font-size:14px}
+.halfHeader{position:sticky;top:-16px;background:var(--bg);padding-block:14px 8px;margin-bottom:6px;z-index:2}
+.halfList{padding-block:4px}
+.halfRow{display:grid;grid-template-columns:1fr 110px 44px;align-items:center;gap:6px;padding-block:8px}
+.halfRow+ .halfRow{border-top:1px solid var(--line)}
+.halfRow label{margin:0;font-size:15px;color:var(--ink)}
+.halfRow button{padding:0;font-size:14px}
+@media(max-width:360px){.halfRow{grid-template-columns:1fr 104px 44px;gap:3px}.halfRow label{font-size:14px}}
+
+.roundMenu::-webkit-scrollbar{display:none}
+.roundMenu button:active{background:var(--tint)}

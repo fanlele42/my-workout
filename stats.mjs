@@ -1,11 +1,24 @@
+import {byId,totals} from './muscles.mjs'
+function stimulusCard(db,start,id){
+ const {values,missing,estimated}=totals(db,start,id)
+ if(!values.size&&!missing)return ''
+ const rows=[...values].sort((a,b)=>b[1]-a[1])
+ return `<section><h2>肌群刺激</h2><small>${id?'所选动作':'全部动作'} · 已结束训练的正式组</small>
+ ${rows.map(([key,value])=>`<div class="row between stimulus"><span>${byId.get(key).zh}</span><b>${value.toFixed(3)} AU</b></div>`).join('')}
+ ${missing?`<small>${missing} 组肌群待确认，未计入</small>`:''}
+ ${estimated?`<small>${estimated} 组未填 RIR，按 2 计算</small>`:''}
+ <small>AU 为模型估算的刺激总量，未计算恢复。</small></section>`
+}
 import {groups,metrics,record,weighted} from './core.mjs'
 export function statistics(db,id,range,threshold,{esc,btn,opts,empty,show,today,date}){
  const exercise=db.exercises.find(e=>e.id===id)
  const start=new Date(today()+'T12:00')
  start.setDate(start.getDate()-(range==='近月'?29:89))
- const data=groups(db.workouts,id,range==='全部'?'':date(start))
- return btn('stats',exercise?esc(exercise.zh)+'　⌄':'选择动作','primary')+
+ const since=range==='全部'?'':date(start)
+ const data=groups(db.workouts,id,since)
+ return btn('stats',exercise?esc(exercise.zh)+'　⌄':'选择动作','primary')+(id?btn('allStimuli','全部动作'):'')+
  `<div class="row space"><select id="range">${opts(['近月','三月','全部'],range)}</select></div>`+
+ stimulusCard(db,since,id)+
  (!data.size?empty(exercise?'此范围内暂无已完成的正式组':'选择动作后查看正式组纪录和趋势'):
  [...data].map(([key,{mode:m,sessions}])=>{
  const rows=sessions.flatMap(x=>x.rows),weight=weighted(m)
