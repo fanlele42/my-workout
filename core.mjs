@@ -16,6 +16,12 @@ export function uid(){
 }
 export const kg=(v,u)=>v===''?null:Number(v)*(u==='lb'?0.45359237:1)
 export const weighted=m=>m!==3&&m!==6
+// Count completed warm-ups and working sets at the recorded load, once per rep.
+export function itemVolume(item){
+ if(!weighted(item.mode)||item.mode===5)return 0
+ return item.sets.reduce((sum,s)=>s.done?sum+s.kg*Number(s.n):sum,0)
+}
+export const workoutVolume=w=>w.items.reduce((sum,item)=>sum+itemVolume(item),0)
 export function duration(w,t=now()){
  return w.override??Math.max(0,Math.floor(((w.end??t)-w.start-w.pauses.reduce((n,[a,b])=>n+(b??t)-a,0))/1000))
 }

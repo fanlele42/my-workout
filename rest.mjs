@@ -89,7 +89,7 @@ export function createRest({getDB,save,render,popup,esc,btn,visible}){
   const p=prefs()
   return `<section><h2>组间休息</h2>${Object.keys(flags).filter(k=>k==='enabled'||p.enabled).map(k=>
    `<label class="restSwitch">${labels[k]}<input type="checkbox" role="switch" data-rest="${k}" ${p[k]?'checked':''}></label>`).join('')}
-   ${p.enabled?`<small>${navigator.vibrate?'':'此浏览器不支持网页震动，可开启声音提醒。'}后台通知需系统授权，网页被挂起时可能无法准时提醒。</small>
+   ${p.enabled?`${p.vibrate&&!navigator.vibrate?'<small>当前浏览器不支持震动</small>':''}${p.notify?'<small>后台通知可能延迟</small>':''}
    <h3>默认休息时间</h3>${Object.entries(groups).map(([k,[name,n]])=>btn('restGroup',name+'<span>'+fmt(p.defaults?.[k]??n)+' ›</span>','restGroup',k)).join('')}
    ${btn('restReset','恢复全部动作推荐时间','block red')}`:''}</section>`
  }

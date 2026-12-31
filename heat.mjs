@@ -3,7 +3,7 @@ import {byId,ranked,setStimulus,defaultHours,hourChoices} from './muscles.mjs'
 export function halfLifeSheet(settings){
  const custom=settings.halfLives??{}
  return `<header class="sheet-title halfHeader" tabindex="-1" autofocus><h2>肌群半衰期</h2><button data-a="close">完成</button></header>
- <small>半衰期越长，刺激消退越慢。调整后会自动保存，并按新参数重算热力图。默认值为试用估计。</small>
+
  <section class="halfList">${[...byId].map(([id,{zh}])=>{
   const hours=custom[id]??defaultHours[id]
   return `<div class="halfRow"><label for="life-${id}">${zh}<small>默认 ${defaultHours[id]} 小时</small></label>
