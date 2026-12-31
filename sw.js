@@ -1,7 +1,7 @@
 importScripts('./version.js','./media.js')
 const prefix='strength:'+self.registration.scope+':'
 const cacheName=prefix+self.workoutVersion
-const files=['./','index.html','style.css','main.mjs','version.js','updates.mjs','core.mjs','muscles.mjs','heat.mjs','menus.mjs','gestures.mjs','demo.mjs','media.js','credits.html','library.mjs','stats.mjs','manifest.webmanifest','icon192.png','icon512.png']
+const files=['./','index.html','style.css','main.mjs','rest.mjs','version.js','updates.mjs','core.mjs','muscles.mjs','heat.mjs','menus.mjs','gestures.mjs','demo.mjs','media.js','credits.html','library.mjs','stats.mjs','manifest.webmanifest','icon192.png','icon512.png']
 const animations=Object.values(self.exerciseMedia).map(id=>'media/'+id+'.webp')
 async function install(){
  const cache=await caches.open(cacheName)

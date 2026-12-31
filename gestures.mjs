@@ -9,8 +9,9 @@ export function enableTimeline(main){
   collapseOthers(event.target.closest('.swipe'))
  },{passive:true})
  main.addEventListener('click',event=>{
-  const edit=event.target.closest('[data-a=edit]')
+  const edit=event.target.closest('[data-a=edit],.setContent')
   if(edit?.closest('.swipe')?.scrollLeft>0){
+   event.preventDefault()
    event.stopPropagation()
    collapseOthers()
   }

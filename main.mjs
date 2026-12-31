@@ -1,3 +1,4 @@
+import {createRest} from './rest.mjs'
 import {enableMenus} from './menus.mjs'
 import {heatView,halfLifeSheet} from './heat.mjs'
 import {regions,byId,ranked,weights,defaultHours,hourChoices} from './muscles.mjs'
@@ -20,11 +21,12 @@ const today=()=>date(new Date())
 const wall=(w,t)=>new Date(t+w.offset*60000).toISOString().slice(0,16)
 const clock=n=>[Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(pad).join(':')
 const show=n=>Number(n.toFixed(3))
-const icons=['M3 9v6m3-9v12m0-6h12m0-6v12m3-9v6','M4 5h16v16H4zM8 3v4m8-4v4M4 10h16M8 15h3','M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z','M4 19v-5m6 5V9m6 10V4m5 15H2','M3 6h5m4 0h9M8 4h4v4H8zM3 17h10m4 0h4m-8-2h4v4h-4z']
+const icons=['M3 9v6m3-9v12m0-6h12m0-6v12m3-9v6','M4 5h16v16H4zM8 3v4m8-4v4M4 10h16M8 15h3','M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z','M3 17l6-6 4 4 8-10M14 5h7v7','M3 6h5m4 0h9M8 4h4v4H8zM3 17h10m4 0h4m-8-2h4v4h-4z']
 const icon=(i,size=24)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="${icons[i]}"/></svg>`
 icons.push('M2 12h5l3-9 4 18 3-9h5')
-const tabs=['今日训练','历史记录','动作库','进步统计',null,'肌群疲劳']
-let db,store,revision=0,failed=false,page=0,selected='',month=today().slice(0,7),editing='',picker='',statId='',range='全部',threshold=10,query='',filter=''
+const tabs=['训练','历史记录','动作库','进步统计',null,'肌群疲劳']
+let db,store,revision=0,failed=false,page=1,beforeSettings=1,selected='',month=today().slice(0,7),editing='',picker='',statId='',range='全部',threshold=10,query='',filter=''
+const rest=createRest({getDB:()=>db,save,render,popup,esc,btn,visible:()=>page===0&&!editing&&!picker})
 const editingCompleted=new Set(),collapsed=new Set(),openDetails=new Set()
 const ex=id=>db.exercises.find(e=>e.id===id)
 const finished=()=>db.workouts.filter(w=>w.end).sort((a,b)=>b.start-a.start)
@@ -57,6 +59,7 @@ request.onsuccess=()=>{
   revision=r.result??0
   try{
    db=log.result?upgrade(log.result):{schemaVersion:2,exercises:library.map(({primary,secondary,...rest})=>rest),settings:{unit:'kg'},workouts:[]}
+   page=current()?0:1
    if(!log.result)save()
    render()
   }catch{ $('#error').textContent='读取失败，原数据已保留。' }
@@ -83,19 +86,40 @@ function week(day){
 function timeline(rows){
  return rows.length?`<section class="list timeline">${rows.map(w=>'<div class="swipe">'+btn('edit',`<div class="row between"><span>${w.date}　${wall(w,w.start).slice(11)}</span><span class="sub">${clock(duration(w))} 〉</span></div><small>${w.items.map(e=>esc(ex(e.exercise).zh)).join('、')||'无动作'}</small>`,'entry',w.id)+btn('deleteRow','删除','delete-row',w.id)+'</div>').join('')}</section>`:empty('暂无训练记录')
 }
-function home(){
- const rows=finished(),days=week(today())
- return `<section class="hero"><div class="badge" style="transform:rotate(-35deg)">${icon(0,46)}</div><h2>开始一次训练</h2><p class="sub">随时添加动作，记录每一组</p>${btn('start','＋　开始训练','primary')}</section>
- <h3>本周训练</h3><section><div class="row equal center">${days.map((d,i)=>`<div><small>${'一二三四五六日'[i]}</small><div class="space ${d===today()?'active':''}">${rows.some(w=>w.date===d)?'✓':Number(d.slice(8))}</div></div>`).join('')}</div>${summary(rows.filter(w=>days.includes(w.date)))}</section><h3>最近训练</h3>${timeline(rows.slice(0,3))}`
+const bodyAreas={胸:'胸',背:'背上菱下竖',肩:'前中后',臀:'臀侧',腿:'股腘收腿',核心:'腹斜',手臂:'二三臂'}
+function trainingDays(rows){
+ const days=new Map()
+ for(const w of rows){
+  if(!days.has(w.date))days.set(w.date,new Map())
+  const tally=days.get(w.date)
+  for(const item of w.items){
+   const count=item.sets.filter(s=>s.done).length
+   if(!count)continue
+   const muscles=ranked(ex(item.exercise))
+   const main=muscles.filter(r=>r.weight===muscles[0].weight).map(r=>byId.get(r.muscleId).code)
+   for(const [name,codes] of Object.entries(bodyAreas)){
+    if(main.some(code=>codes.includes(code)))tally.set(name,(tally.get(name)||0)+count)
+   }
+  }
+ }
+ return new Map([...days].map(([day,tally])=>[day,[...tally.keys()].sort((a,b)=>tally.get(b)-tally.get(a))]))
 }
 function history(){
  const rows=finished(),monthly=rows.filter(w=>w.date.startsWith(month)),days=week(today())
  const first=new Date(month+'-01T12:00'),count=new Date(first.getFullYear(),first.getMonth()+1,0).getDate()
- return `<section class="calendar"><div class="row between">${btn('month','‹','',-1)}<b>${month.replace('-',' 年 ')} 月</b>${btn('month','›','',1)}</div>
- <div class="grid">${[...'一二三四五六日'].map(t=>'<small>'+t+'</small>').join('')}${'<i></i>'.repeat((first.getDay()+6)%7)}${Array.from({length:count},(_,i)=>{
- const d=month+'-'+pad(i+1)
- return btn('day',i+1,(selected===d?'selected':today()===d?'chip':'entry center')+(monthly.some(w=>w.date===d)?' dot':''),d)
- }).join('')}</div></section><section class="periods"><small>本月</small>${summary(monthly)}<small class="rule">本周</small>${summary(rows.filter(w=>days.includes(w.date)))}</section>
+ const trained=trainingDays(monthly),start=(first.getDay()+6)%7
+ const cells=Array.from({length:Math.ceil((start+count)/7)*7},(_,index)=>{
+  const n=index-start+1
+  if(n<1||n>count)return `<span class="outside">${new Date(first.getFullYear(),first.getMonth(),n).getDate()}</span>`
+  const d=month+'-'+pad(n),areas=trained.get(d)
+  const text=areas?.length?areas.join('、'):areas?'有记录':''
+  const lines=areas?.length>2?[areas[0],areas[1]+' +'+(areas.length-2)]:areas?.length?areas:areas?['记录']:[]
+  return `<button data-a="day" data-id="${d}" aria-label="${d} ${text}" aria-pressed="${selected===d}" ${today()===d?'aria-current="date"':''}>
+   <span class="dayNumber">${n}</span>${lines.map(label=>'<span class="areaTag">'+label+'</span>').join('')}</button>`
+ }).join('')
+ const info=selected&&trained.get(selected)?.length?`<div class="dayInfo">${selected.slice(5).replace('-',' 月 ')} 日 · ${trained.get(selected).join('、')}</div>`:''
+ return `<section class="calendar"><div class="row between monthTitle">${btn('month','‹','',-1)}<b>${first.getFullYear()} 年 ${first.getMonth()+1} 月</b>${btn('month','›','',1)}</div>
+ <div class="grid">${[...'一二三四五六日'].map(t=>'<small>'+t+'</small>').join('')}${cells}</div>${info}</section><section class="periods"><small>本月</small>${summary(monthly)}<small class="rule">本周</small>${summary(rows.filter(w=>days.includes(w.date)))}</section>
  <div class="row between"><b>${selected||'全部训练'}</b>${selected?btn('all','全部'):''}${btn('past','＋ 补录')}</div>${timeline(selected?rows.filter(w=>w.date===selected):rows)}`
 }
 function listing(){
@@ -121,7 +145,7 @@ let previousScroll=0
 function openPicker(kind){
  previousScroll=window.scrollY
  picker=kind;query=filter=''
- main.classList.add('picking')
+ rest.hide();main.classList.add('picking')
  main.innerHTML=libraryView()
  scrollTo(0,0)
 }
@@ -199,7 +223,7 @@ function correctTime(f){
 }
 function newSet(e){
  const prev=e.sets.at(-1)
- e.sets.push({id:uid(),notes:'',done:false,at:null,warm:false,rir:null,n:prev?.n??'',weight:prev?.weight??'',kg:prev?.kg??null,unit:prev?.unit??db.settings.unit,side:prev?.side??'',basis:prev?.basis??''})
+ e.sets.push({id:uid(),notes:'',done:false,at:null,warm:false,rir:null,n:prev?.n??'',weight:prev?.weight??'',kg:prev?.kg??null,unit:prev?.unit??itemUnit(e),side:prev?.side??'',basis:''})
 }
 function add(id){
  const e={id:uid(),exercise:id,notes:'',mode:ex(id).mode,profileId:null,barKg:null,sets:[]}
@@ -220,45 +244,66 @@ document.addEventListener('toggle',ev=>{
  const el=ev.target
  if(el.dataset.open&&el.isConnected)openDetails[el.open?'add':'delete'](el.dataset.open)
 },true)
+// Keep each recorded weight in its original unit until the user edits it.
+function itemUnit(e){
+ return e.displayUnit??e.sets.at(-1)?.unit??db.settings.unit
+}
+function displayWeight(s,unit){
+ if(!s.weight||s.unit===unit||s.kg===null)return s.weight
+ return String(show(s.kg/kg('1',unit)))
+}
 function setRow(e,s,i,last){
- const m=e.mode,weight=weighted(m),time=m===6
- const ref=last&&last.side===s.side&&last.basis===s.basis?(weight?show(last.kg/(s.unit==='lb'?.45359237:1))+'×':'')+last.n+(time?'秒':''):'—'
- const num=(key,decimal)=>`<input data-key="${key}" inputmode="${decimal?'decimal':'numeric'}" aria-label="${key==='weight'?'重量':time?'秒':'次数'}" placeholder="—" value="${esc(s[key])}">`
- return `<div data-set="${s.id}"><div class="set">
- ${btn('options',`<b>${i+1}</b><span>${s.warm?'热身':'正式'}</span>`,'setKind'+(s.warm?' warm':''))}<small>${esc(ref)}</small>
+ const m=e.mode,weight=weighted(m),time=m===6,unit=itemUnit(e)
+ const ref=last&&last.side===s.side?(weight?show(last.kg/kg('1',unit))+'×':'')+last.n+(time?'秒':''):'—'
+ const num=(key,decimal)=>`<input data-key="${key}" inputmode="${decimal?'decimal':'numeric'}" aria-label="${key==='weight'?'重量':time?'秒':'次数'}" placeholder="—" value="${esc(key==='weight'?displayWeight(s,unit):s[key])}">`
+ return `<div data-set="${s.id}" class="setBlock swipe"><div class="setContent"><div class="set">
+ ${btn('options',`<b>${i+1}</b><span>${s.warm?'热身':'正式'}${s.side?'·'+s.side[0]:''}</span>`,'setKind'+(s.warm?' warm':''))}<small>${esc(ref)}</small>
  ${weight?num('weight',true):'<small>—</small>'}${num('n',time)}
  ${s.warm?'<small>—</small>':`<select aria-label="RIR" title="还能做几次，0 为力竭" class="rir ${s.rir==null?'defaultRir':''}" data-key="rir"><option value="" ${s.rir==null?'selected':''}>2*</option>${[0,1,2,3,4,5,6].map(n=>`<option value="${n}" ${s.rir===n?'selected':''}>${n}</option>`).join('')}</select>`}
  ${btn('check',s.done?'✓':'○',s.done?'check':'chip')}</div>
- <div class="more" ${openDetails.has(s.id)?'':'hidden'}>
- <div class="row">${weight?`<select aria-label="单位" data-key="unit">${opts(['kg','lb'],s.unit)}</select>`:''}
- <select aria-label="组类型" data-key="warm">${opts(['正式组','热身组'],s.warm?'热身组':'正式组')}</select>${btn('removeSet','删除','red mini')}</div>
- ${s.warm?'':'<small>RIR 表示还能做几次，0 为力竭。2* 为默认值。</small>'}
- <div class="row"><select data-key="side">${opts(['侧别未指定','左','右','双侧'],s.side)}</select><select data-key="basis">${opts(['次数未指定','每侧','合计'],s.basis)}</select></div></div>
- ${openDetails.has(s.id)||s.notes?input('notes',s.notes,'组备注'):''}
- <small>${[weight?s.unit:'',s.side,s.basis,s.assumedFormal?'旧记录按正式组计':''].filter(Boolean).join(' · ')}</small></div>`
+ ${openDetails.has(s.id)?`<div class="row setOptions">
+ <select aria-label="组类型" data-key="warm">${opts(['正式组','热身组'],s.warm?'热身组':'正式组')}</select>
+ <select aria-label="侧别" data-key="side">${['','左','右','双侧'].map((v,i)=>`<option value="${v}" ${s.side===v?'selected':''}>${['未指定','左侧','右侧','双侧'][i]}</option>`).join('')}</select>
+ </div>`:''}</div>${btn('removeSet','删除','delete-row')}</div>`
+
+}
+function addButton(action,label,style){
+ return btn(action,`<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M8 2v12M2 8h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>${label}</span>`,style+' workoutAdd')
+}
+function itemTool(action,label,path){
+ return `<button data-a="${action}" aria-label="${label}" title="${label}"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></button>`
 }
 function itemView(w,e,i){
- const a=ex(e.exercise),last=previous(w,e)
- return `<section data-item="${e.id}">${btn('collapse',`<div class="row between"><span>${esc(a.zh)}<small>${esc(a.en)}</small></span><span>${collapsed.has(e.id)?'＋':'−'}</span></div>`,'entry')}
- ${collapsed.has(e.id)?'':`
- ${details(e.id,'动作设置',`<select aria-label="负重方式" data-key="mode">${opts(modes,modes[e.mode])}</select><div class="row">${i?btn('up','上移'):''}${i<w.items.length-1?btn('down','下移'):''}</div>`)}
- ${input('notes',e.notes,'动作备注')}
- <div class="set sub space"><span>组</span><span>上次</span><span>${weighted(e.mode)?'重量':'—'}</span><span>${e.mode===6?'秒':'次数'}</span><span>RIR</span><span>完成</span></div>
+ const a=ex(e.exercise),last=previous(w,e),closed=collapsed.has(e.id)
+ return `<section data-item="${e.id}"><div class="itemHeading">
+ ${btn('collapse',`${esc(a.zh)}<small>${esc(a.en)}</small>`,'entry')}
+ <div class="itemTools" role="group" aria-label="动作操作">
+ ${i>0?itemTool('up','上移','M12 20V4m-7 7 7-7 7 7') : ''}
+ ${i<w.items.length-1?itemTool('down','下移','M12 4v16m-7-7 7 7 7-7') : ''}
+ ${itemTool('removeItem','删除动作','M3.5 6h17M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5.5 6l.9 14a1.5 1.5 0 0 0 1.5 1.4h8.2a1.5 1.5 0 0 0 1.5-1.4l.9-14M10 10v7m4-7v7')}
+ ${itemTool('collapse',closed?'展开动作':'收起动作',closed?'M4 12h16M12 4v16':'M4 12h16')}
+ </div></div>
+ ${closed?'':`
+ ${details(e.id,'动作设置',`${w.end?'':rest.chip(a)}
+ <div class="row itemUnits"><select aria-label="负重方式" data-key="mode">${opts(modes,modes[e.mode])}</select>
+ ${weighted(e.mode)?`<select aria-label="重量单位" data-key="unit">${opts(['kg','lb'],itemUnit(e))}</select>`:''}</div>
+ ${input('notes',e.notes,'动作备注')}`)}
+ <div class="set sub setLabels"><span>组</span><span>上次</span><span>${weighted(e.mode)?'重量 '+itemUnit(e):'—'}</span><span>${e.mode===6?'秒':'次数'}</span><span>RIR</span><span>完成</span></div>
  ${e.sets.map((s,j)=>setRow(e,s,j,last[j])).join('')}
- ${btn('addSet','＋ 添加组','soft space')}
- ${btn('removeItem','删除动作','red block mini')}`}</section>`
+ ${addButton('addSet','添加组','soft')}`}</section>`
 }
 function workout(w){
  return `<section><small>${w.date}　${wall(w,w.start).slice(11)}${w.end?' – '+wall(w,w.end).replace(w.date+'T','').replace('T',' '):paused(w)?' · 暂停中':''}</small>
  <div class="row between"><b class="clock" id="clock">${clock(duration(w))}</b>${btn('time','修正时间','mini')}</div>
- ${w.end?'':`<div class="row equal space">${btn('pause',paused(w)?'继续':'暂停','soft')}${btn('finish','结束训练','primary')}</div>`}
+ ${w.end?'':`<div class="row space sessionActions">${btn('pause',paused(w)?'继续':'暂停','soft')}${btn('finish','结束训练','primary')}${btn('delete','删除训练','primary deleteTraining')}</div>`}
  ${input('notes',w.notes,'训练备注')}</section>
- ${w.items.length?'<small>点组号可设置热身、单位、侧别和备注，或删除组。</small>':''}
- ${w.items.map((e,i)=>itemView(w,e,i)).join('')}${btn('pick','＋ 添加动作','primary')}
- ${w.end?btn('back','完成编辑','block space'):''}${btn('delete','删除本次训练','block red space')}`
+ ${w.items.length?'<small>点组号设置组类型和侧别，左滑可删除该组。</small>':''}
+ ${w.items.map((e,i)=>itemView(w,e,i)).join('')}${addButton('pick','添加动作','primary')}
+ ${w.end?btn('back','完成编辑','block space')+btn('delete','删除本次训练','block red workoutRemove'):''}`
 }
 function settings(){
  return `<section>默认单位<select id="unit">${opts(['kg','lb'],db.settings.unit)}</select><small>原始重量和单位保留。统计统一使用 kg。</small></section>
+ ${rest.settings()}
  <section><h2>本地数据</h2><p class="sub space">记录仅保存在当前设备和浏览器。清理数据、卸载或换机可能丢失记录，请定期导出 JSON 并另存。解锁设备后可直接查看。</p>
  ${btn('json','导出 JSON 备份','primary')}${btn('csv','导出逐组 CSV','block space')}<label>从 JSON 恢复（完整替换）<input id="file" type="file" accept=".json,application/json"></label></section>${updateCard()}`
 }
@@ -275,18 +320,25 @@ async function restore(el){
   if(typeof data.exportedAt!=='string'||!Number.isFinite(Date.parse(data.exportedAt)))throw Error()
   if(!confirm(`备份含 ${data.exercises.length} 个动作、${data.workouts.length} 次训练。将覆盖当前全部记录，建议先导出 JSON。确定替换？`))return
   document.body.inert=true
-  await commit(data);db=data;editing=statId=selected='';page=0;render();alert('恢复完成')
+  await commit(data);db=data;editing=statId=selected='';page=current()?0:1;month=today().slice(0,7);render();alert('恢复完成')
  }catch{alert('恢复失败，请检查备份文件。原有数据未被替换。')}
  finally{document.body.inert=false;el.value=''}
 }
 function render(){
+ rest.tick()
  const w=current()
  const title=editing?'训练详情':tabs[page]||'设置'
- main.innerHTML=`<header><div><h1>${title}</h1>${page===0?'<small>'+new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})+'</small>':''}</div>${editing?btn('back','返回'):page===4?btn('nav','完成','',0):btn('settings',icon(4,20)+'设置','settings-link')}</header>`+
- (editing?workout(w):page===5?heatView(db):page===0?w?workout(w):home():page===1?history():page===2?libraryView():page===3?statistics(db,statId,range,threshold,{esc,btn,opts,empty,show,today,date}):settings())
+ main.innerHTML=`<header><div><h1>${title}</h1>${page===0?'<small>'+new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})+'</small>':''}</div>${editing?btn('back','返回'):page===4?btn('nav','完成','',beforeSettings):btn('settings',icon(4,20)+'设置','settings-link')}</header>`+
+ (editing?workout(w):page===5?heatView(db):page===0?workout(w):page===1?history():page===2?libraryView():page===3?statistics(db,statId,range,threshold,{esc,btn,opts,empty,show,today,date}):settings())
  const nav=$('nav')
- if(!nav.childElementCount)nav.innerHTML=[5,0,1,2,3].map(i=>btn('nav',icon(i)+tabs[i],'',i)).join('')
- Array.from(nav.children).forEach((button)=>button.classList.toggle('active',+button.dataset.id===page))
+ if(!nav.childElementCount)nav.innerHTML=[5,0,1,2,3].map(i=>btn('nav',icon(i,22)+tabs[i],i===0?'trainTab':'',i)).join('')
+ for(const button of nav.children){
+  const active=+button.dataset.id===page
+  button.classList.toggle('active',active)
+  if(active)button.setAttribute('aria-current','page')
+  else button.removeAttribute('aria-current')
+ }
+ refreshClocks()
  if(page===4)showUpdates()
 }
 function refreshHeat(){
@@ -294,7 +346,39 @@ function refreshHeat(){
 }
 setInterval(refreshHeat,60000)
 document.addEventListener('visibilitychange',refreshHeat)
-setInterval(()=>{if($('#clock')&&current())$('#clock').textContent=clock(duration(current()))},1000)
+function refreshClocks(){
+ const button=$('.trainTab')
+ if(!button||!db)return
+ // Editing history changes current(), but the dock always follows the live session.
+ const live=db.workouts.find(w=>!w.end)
+ const t=now(),full=$('#clock')
+ if(full)full.textContent=clock(duration(current(),t))
+ const remaining=(page!==0||editing)&&db.activeRest?Math.ceil((db.activeRest.end-t)/1000):0
+ const state=!live?'idle':remaining>0?'rest':paused(live)?'paused':'running'
+ if(button.dataset.state!==state){
+  button.dataset.state=state
+  if(!live){
+   button.innerHTML=icon(0,22)+tabs[0]
+   button.removeAttribute('aria-label')
+   return
+  }
+  const hand=state==='paused'?'M10 11v5m4-5v5':'M12 9v4.5l3 1.5'
+  button.innerHTML=state==='rest'?
+   '<svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14M5 21h14M7 3v3c0 3 5 5 5 6s-5 3-5 6v3M17 3v3c0 3-5 5-5 6s5 3 5 6v3M8 7h8M9 18h6"/></svg><span></span>':
+   `<svg aria-hidden="true" width="23"  height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="13.5" r="8.3"/><path d="M10 2h4m-2 0v3m6 2 1.6-1.6${hand}"/></svg><span></span>`
+ }
+ if(!live)return
+ const elapsed=state==='rest'?remaining:duration(live,t),time=clock(elapsed)
+ const short=elapsed<3600?time.slice(3):time.replace(/^0/,'')
+ const label=button.querySelector('span')
+ if(label.textContent!==short){
+  label.textContent=short
+  button.classList.toggle('hours',elapsed>=3600)
+  button.setAttribute('aria-label',state==='rest'?`返回训练，休息剩余 ${short}`:`返回训练，${state==='paused'?'已暂停，':''}训练时长 ${time}`)
+ }
+}
+setInterval(refreshClocks,500)
+document.addEventListener('visibilitychange',refreshClocks)
 function context(el){
  const w=current(),e=w?.items.find(x=>x.id===el.closest('[data-item]')?.dataset.item),s=e?.sets.find(x=>x.id===el.closest('[data-set]')?.dataset.set)
  return {w,e,s}
@@ -325,13 +409,16 @@ document.oninput=ev=>{
  if(el.id==='unit'){db.settings.unit=el.value;save();return}
  if(!k||el.closest('form'))return
  const {w,e,s}=context(el)
- if(k==='mode'){
+ if(k==='unit'){e.displayUnit=el.value}
+ else if(k==='mode'){
   if(e.sets.some(x=>x.n||x.weight)&&!confirm('切换口径将清空此动作的组数据，继续？'))return render()
   e.mode=el.selectedIndex;e.sets=[];newSet(e)
  }else if(k==='notes')(s||e||w).notes=el.value
  else{
+  if(k==='weight')s.unit=itemUnit(e)
+  if(k==='side')s.basis=''
   if(k==='warm')delete s.assumedFormal
-  s[k]=k==='rir'?(el.selectedIndex?Number(el.value):null):k==='warm'?!!el.selectedIndex:['side','basis'].includes(k)&&!el.selectedIndex?'':el.value
+  s[k]=k==='rir'?(el.selectedIndex?Number(el.value):null):k==='warm'?!!el.selectedIndex:el.value
   const v=kg(s.weight,s.unit);s.kg=Number.isFinite(v)?v:null
   if(s.done&&!valid(s,e.mode)){
    editingCompleted.add(s.id)
@@ -347,6 +434,7 @@ document.oninput=ev=>{
 document.addEventListener('focusout',ev=>{const id=ev.target.closest('[data-set]')?.dataset.set;editingCompleted.delete(id)})
 document.onchange=ev=>{
  const el=ev.target
+ if(el.dataset.rest)return rest.toggle(el)
  if(el.id==='file')restore(el)
  if(el.id==='range'){range=el.value;render()}
  if(el.classList.contains('threshold')&&Number.isSafeInteger(+el.value)&&+el.value>0){threshold=+el.value;render()}
@@ -358,6 +446,7 @@ document.onclick=async ev=>{
  const {a,id}=b.dataset,{w,e,s}=context(b)
  const toggle=(set,key)=>set.has(key)?set.delete(key):set.add(key)
  let dirty=false,top=false
+ if(a.startsWith('rest'))return rest.action(a,id)
  switch(a){
  case 'lives':return popup(halfLifeSheet(db.settings))
  case 'resetLife':return changeLife(id,defaultHours[id])
@@ -377,11 +466,13 @@ document.onclick=async ev=>{
  case 'nav':
   if(page===+id&&!editing)return
   document.activeElement?.blur()
-  page=+id;editing=query=filter=picker='';top=true;break
+  page=+id;editing=query=filter=picker=''
+  if(page===0&&!current()){create(false);dirty=true}
+  top=true;break
  case 'allStimuli':statId='';break
  case 'update':return checkUpdates(flush)
- case 'settings':page=4;top=true;break
- case 'start':case 'past':create(a==='past');dirty=top=true;break
+ case 'settings':beforeSettings=page;page=4;top=true;break
+ case 'past':create(true);dirty=top=true;break
  case 'time':return times(w)
  case 'back':editing='';top=true;break
  case 'month':{
@@ -409,7 +500,7 @@ document.onclick=async ev=>{
  case 'addSet':newSet(e);dirty=true;break
  case 'check':
   if(!s.done&&!valid(s,e.mode))return alert(e.mode===6?'请输入大于零的秒数':'请填写正整数次数'+(weighted(e.mode)?'和非负重量（可填 0）':''))
-  s.done=!s.done;s.at=s.done?now():null;dirty=true;break
+  s.done=!s.done;s.at=s.done?now():null;if(!w.end)rest.checked(s,ex(e.exercise));dirty=true;break
  case 'removeSet':
   if((s.done||s.notes||s.n||s.weight)&&!confirm('删除这一组？'))return
   e.sets.splice(e.sets.indexOf(s),1);dirty=true;break
@@ -427,15 +518,17 @@ document.onclick=async ev=>{
   const count=w.items.flatMap(x=>x.sets).filter(x=>!x.done).length
   if(count&&!confirm('还有 '+count+' 组未完成。确定丢弃这些组并结束？取消将保留草稿。'))return
   for(const x of w.items)x.sets=x.sets.filter(y=>y.done)
-  w.end=now();if(paused(w))w.pauses.at(-1)[1]=w.end
-  month=w.date.slice(0,7);selected='';dirty=top=true;break
+  delete db.activeRest;w.end=now();if(paused(w))w.pauses.at(-1)[1]=w.end
+  page=1;month=w.date.slice(0,7);selected='';dirty=top=true;break
  }
  case 'deleteRow':case 'delete':{
   const target=a==='deleteRow'?db.workouts.find(x=>x.id===id&&x.end):w
   if(!target||!confirm('永久删除 '+target.date+' '+wall(target,target.start).slice(11)+' 的训练及所有组？'))return
   const next={...db,workouts:db.workouts.filter(x=>x!==target)}
+  if(!target.end)delete next.activeRest
   document.body.inert=true
   try{await commit(next);db=next}catch{return}finally{document.body.inert=false}
+  if(!target.end){page=1;selected='';month=today().slice(0,7)}
   editing='';top=a==='delete';break
  }
  }

@@ -1,3 +1,4 @@
+import {validRest} from './rest.mjs'
 import {regions,validMapping,ranked,validHalfLives} from './muscles.mjs'
 import {library} from './library.mjs'
 export const muscles=regions.map(r=>r.zh)
@@ -29,7 +30,8 @@ export function groups(workouts,id,from=''){
  for(const w of workouts.filter(w=>w.end&&w.date>=from).sort((a,b)=>a.start-b.start)){
   for(const e of w.items.filter(e=>e.exercise===id)){
    for(const s of e.sets.filter(s=>s.done&&!s.warm)){
-    const key=[modes[e.mode],e.profileId,s.side,s.basis].filter(Boolean).join(' · ')
+    const single=s.side==='左'||s.side==='右'
+    const key=[modes[single&&e.mode===0?1:e.mode],e.profileId,s.side,single?'':s.basis].filter(Boolean).join(' · ')
     if(!out.has(key))out.set(key,{mode:e.mode,sessions:[]})
     const list=out.get(key).sessions
     if(list.at(-1)?.w!==w)list.push({w,rows:[]})
@@ -122,7 +124,7 @@ export function validate(d){
  const str=v=>typeof v==='string',time=v=>Number.isSafeInteger(v)&&v>0&&v<8640000000000000
  const unit=u=>['kg','lb'].includes(u),bool=b=>typeof b==='boolean'
  function base(o){check(str(o.id)&&/^[\w-]+$/.test(o.id)&&!ids.has(o.id)&&str(o.notes));ids.add(o.id)}
- check([1,2].includes(d.schemaVersion)&&unit(d.settings.unit)&&validHalfLives(d.settings.halfLives)&&Array.isArray(d.exercises)&&d.exercises.length&&Array.isArray(d.workouts))
+ check([1,2].includes(d.schemaVersion)&&unit(d.settings.unit)&&validRest(d.settings.rest,d.activeRest)&&validHalfLives(d.settings.halfLives)&&Array.isArray(d.exercises)&&d.exercises.length&&Array.isArray(d.workouts))
  for(const e of d.exercises){
   base(e);check(str(e.zh)&&e.zh.trim()&&str(e.en)&&e.en.trim()&&str(e.equipment)&&Number.isInteger(e.mode)&&modes[e.mode]&&(d.schemaVersion===1
    ?legacy.includes(e.primary)&&Array.isArray(e.secondary)&&e.secondary.every(x=>legacy.includes(x))
@@ -135,7 +137,7 @@ export function validate(d){
   let last=w.start
   for(const pair of w.pauses){check(Array.isArray(pair)&&pair.length===2);const [a,b]=pair;check(time(a)&&a>=last&&(b===null?!w.end:time(b)&&b>=a&&b<=(w.end??Infinity)));last=b??Infinity}
   for(const e of w.items){
-   base(e);check(refs.has(e.exercise)&&Number.isInteger(e.mode)&&modes[e.mode]&&Array.isArray(e.sets)&&(e.profileId===null||str(e.profileId)))
+   base(e);check((e.displayUnit===undefined||unit(e.displayUnit))&&refs.has(e.exercise)&&Number.isInteger(e.mode)&&modes[e.mode]&&Array.isArray(e.sets)&&(e.profileId===null||str(e.profileId)))
    for(const s of e.sets){
     base(s);check((d.schemaVersion===1||s.rir===null||Number.isInteger(s.rir)&&s.rir>=0&&s.rir<=6)&&str(s.n)&&str(s.weight)&&unit(s.unit)&&bool(s.warm)&&bool(s.done)&&['','左','右','双侧'].includes(s.side)&&['','每侧','合计'].includes(s.basis)&&(!s.done? s.at===null:(s.at===null||time(s.at))&&valid(s,e.mode))&&(weighted(e.mode)||s.weight==='')&&s.kg===(weighted(e.mode)&&Number.isFinite(kg(s.weight,s.unit))?kg(s.weight,s.unit):null))
    }
