@@ -234,9 +234,10 @@ function correctTime(f){
  if(!read('start')||w.end&&!read('end'))return alert('请填写时间')
  const a=parse('start'),b=w.end?parse('end'):null,v=read('override')
  if(!/^\d{4}-/.test(read('start'))||!(a>0&&a<=(b??now()))||w.end&&!b||!Number.isSafeInteger(+v)||+v<0)return alert('请检查起止时间和有效秒数')
+ const changedDay=w.date!==read('start').slice(0,10)
  if(a!==w.start||b!==w.end)w.pauses=[]
  Object.assign(w,{start:a,end:b,date:read('start').slice(0,10),override:v===''?null:+v})
- if(f.dataset.adding==='true')w.bodyWeight=weightOn(db.settings,w.date)
+ if(changedDay||f.dataset.adding==='true')w.bodyWeight=weightOn(db.settings,w.date)
  month=w.date.slice(0,7);selected=w.date
  modal.close();save();render()
 }
@@ -371,7 +372,7 @@ async function submitWeight(form){
  if(form.dataset.kind==='snapshot')current().bodyWeight=kg
  else if(form.dataset.kind==='original'){
   settings.originalWeight=kg
-  if(!settings.weighIns.length)settings.bodyWeight=kg
+  if(!settings.weighIns.length){settings.bodyWeight=kg;for(const workout of db.workouts)workout.bodyWeight=kg}
  }else recordWeight(db,form.elements.day.value,kg)
  form.inert=true
  try{await commit()}catch{return}finally{form.inert=false}
@@ -580,7 +581,7 @@ document.onclick=async ev=>{
  case 'fixWeight':return weightForm('',w)
  case 'weigh':return weightForm(id)
  case 'removeWeight':
-  if(!confirm('删除这条体重记录？已保存的训练不会改变。'))return
+  if(!confirm('删除这条体重记录并按最近称重日期重算训练容量？'))return
   removeWeight(db,id);dirty=true;break
  case 'lives':return popup(halfLifeSheet(db.settings))
  case 'resetLife':return changeLife(id,defaultHours[id])

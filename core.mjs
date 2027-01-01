@@ -39,7 +39,23 @@ const validFactor=v=>Number.isFinite(v)&&v>=0&&v<=1
 const validDay=day=>typeof day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(day)&&
  Number.isFinite(Date.parse(day))&&new Date(day).toISOString().slice(0,10)===day
 export function weightOn(settings,day){
- return settings.weighIns?.findLast(r=>r.date<=day)?.kg??settings.bodyWeight??null
+ const rows=settings.weighIns
+ if(!rows?.length)return settings.bodyWeight??null
+ // Sorted ISO days, measured at UTC midnight so DST cannot break ties.
+ let lo=0,hi=rows.length
+ while(lo<hi){
+  const mid=Math.floor((lo+hi)/2)
+  if(rows[mid].date<day)lo=mid+1
+  else hi=mid
+ }
+ if(!lo)return rows[0].kg
+ if(lo===rows.length)return rows[lo-1].kg
+ const t=Date.parse(day)
+ return t-Date.parse(rows[lo-1].date)<=Date.parse(rows[lo].date)-t?rows[lo-1].kg:rows[lo].kg
+}
+function rematch(db){
+ for(const w of db.workouts)w.bodyWeight=weightOn(db.settings,w.date)
+ db.settings.nearestWeight=true
 }
 export function recordWeight(db,day,kg){
  if(!validDay(day)||!validBody(kg))throw RangeError('体重记录无效')
@@ -51,12 +67,14 @@ export function recordWeight(db,day,kg){
   rows.sort((a,b)=>a.date.localeCompare(b.date))
  }
  setBodyWeight(db,rows.at(-1).kg)
+ rematch(db)
 }
 export function removeWeight(db,day){
  const settings=db.settings
  if(day==='original')delete settings.originalWeight
  else settings.weighIns=settings.weighIns.filter(r=>r.date!==day)
  setBodyWeight(db,settings.weighIns.at(-1)?.kg??settings.originalWeight??null)
+ rematch(db)
 }
 // Exercise factors are global corrections. Body weight stays specific to each workout.
 export function syncFactors(db){
@@ -179,6 +197,7 @@ export function upgrade(d){
  for(const w of db.workouts){
   if(w.bodyWeight===undefined)w.bodyWeight=db.settings.bodyWeight
  }
+ if(!db.settings.nearestWeight&&db.settings.weighIns.length)rematch(db)
  syncFactors(db)
  return db
 }
