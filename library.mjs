@@ -317,13 +317,23 @@ L 形支撑|L-sit
 哑铃反向腕弯举|Reverse Dumbbell Wrist Curl
 `
 // Editable volume estimates, not measured biomechanical loads.
+// Preserve explicit nonzero edits when migrating older presets.
+export const oldFactors={ch2:.8,vb0:.95}
 const factors={
- ch0:.7,ch1:.5,ch2:.8,ch3:.5,ch4:.7,ch5:.7,ch6:1,ci0:1,ci1:.7,
+ ch0:.7,ch1:.5,ch2:.75,ch3:.5,ch4:.7,ch5:.7,ch6:1,ci0:1,ci1:.7,
  ba0:1,ba1:1,ba2:1,bb0:1,bb1:1,bb2:1,bb3:1,bb4:.6,bb5:.6,bb6:1,bc0:1,bc1:1,
  bi0:.6,bi1:.3,sh0:.75,sh1:1,lg0:.85,lg1:.8,lg2:.9,lg3:.85,lg4:.85,lg5:.8,
  ge0:.5,ge1:.55,ge2:.55,ge3:.1,ge4:.15,ge5:.15,ge6:.5,te0:.6,te1:.7,tf0:1,
  kb0:.3,kb1:.6,kb2:.3,kb3:.35,kb4:.3,kb5:.3,kb6:.25,kb7:.6,kb8:.15,kb9:.2,
- kb10:.8,kb11:.3,kb12:.3,kf0:.55,kf1:.75,vb0:.95,vb1:.1
+ kb10:.8,kb11:.3,kb12:.3,kf0:.55,kf1:.75,vb0:1,vb1:.1,
+ // Standing raises move the body. Seated and leg-press variants support the torso.
+ va0:1,va1:0,va2:0,
+ // Squats and lunges include the moving body mass in addition to the implement.
+ lc0:.85,lc1:.85,lc2:.85,lc3:.85,lc4:.85,lc5:.85,lc6:.8,lc7:.8,
+ ld0:.8,ld1:.8,ld2:.8,ld3:.8,ld4:.8,ld5:.85,ld6:.9,le0:.85,
+ lf0:.85,lf1:.8,la3:.7,la4:.75,la5:.85,
+ // Bridges, thrusts and weighted trunk flexion follow their unweighted variants.
+ ga2:.5,ga3:.5,gg0:.5,gc0:.5,ke2:.3
 }
 export const library=data.trim().slice(1).split('\n#').flatMap(group=>{
  const [header,...lines]=group.trim().split('\n')

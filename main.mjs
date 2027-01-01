@@ -6,7 +6,7 @@ import {updateCard,showUpdates,checkUpdates} from './updates.mjs'
 import {enableTimeline,enableSheet} from './gestures.mjs'
 import {demoCard,animateDemo} from './demo.mjs'
 import {library} from './library.mjs'
-import {uid,now,kg,volumeTerms,itemVolume,workoutVolume,valid,signedLoad,recordWeight,removeWeight,weightOn,duration,upgrade,search,muscles,modes,csv} from './core.mjs'
+import {uid,now,kg,volumeTerms,itemVolume,workoutVolume,valid,signedLoad,syncFactors,recordWeight,removeWeight,weightOn,duration,upgrade,search,muscles,modes,csv} from './core.mjs'
 import {statistics} from './stats.mjs'
 const $=q=>document.querySelector(q),main=$('main'),modal=$('dialog')
 enableTimeline(main);enableSheet(modal);enableMenus()
@@ -59,7 +59,7 @@ request.onsuccess=()=>{
  log.onsuccess=()=>{
   revision=r.result??0
   try{
-   db=log.result?upgrade(log.result):{schemaVersion:2,exercises:library.map(({primary,secondary,...rest})=>rest),settings:{unit:'kg',bodyWeight:null,bodyWeightInitialized:false,weighIns:[]},workouts:[]}
+   db=log.result?upgrade(log.result):{schemaVersion:2,exercises:library.map(({primary,secondary,...rest})=>rest),settings:{unit:'kg',factorRevision:1,bodyWeight:null,bodyWeightInitialized:false,weighIns:[]},workouts:[]}
    page=current()?0:1
    if(!log.result)save()
    render()
@@ -207,6 +207,7 @@ document.onsubmit=async event=>{
  const e=ex(id)||{id:uid(),custom:true,archived:false,createdAt:now()}
  Object.assign(e,e.custom?data:{},{bodyweightFactor:Number(data.bodyweightFactor),muscleContributions,mode:$('#mode').selectedIndex,updatedAt:now()})
  if(!id)db.exercises.push(e)
+ else syncFactors(db)
  if(picker==='add')add(e.id)
  else if(!id){query=data.zh;filter=''}
  f.inert=true
@@ -273,7 +274,7 @@ function displayWeight(s,unit){
 function setRow(e,s,i,last){
  const m=e.mode,weight=m!==6,time=m===6,unit=itemUnit(e)
  const ref=last&&last.side===s.side?(weight?show(last.kg/kg('1',unit))+'×':'')+last.n+(time?'秒':''):'—'
- const num=(key,decimal)=>`<input data-key="${key}" inputmode="${key==='weight'&&signedLoad(m,e.bodyweightFactor)?'text':decimal?'decimal':'numeric'}" aria-label="${key==='weight'?'总重':time?'秒':'次数'}" placeholder="${key==='weight'&&m===3?'0':'—'}" value="${esc(key==='weight'?displayWeight(s,unit):s[key])}">`
+ const num=(key,decimal)=>`<input data-key="${key}" inputmode="${key==='weight'&&signedLoad(m,e.allowAssistance||e.bodyweightFactor)?'text':decimal?'decimal':'numeric'}" aria-label="${key==='weight'?'总重':time?'秒':'次数'}" placeholder="${key==='weight'&&m===3?'0':'—'}" value="${esc(key==='weight'?displayWeight(s,unit):s[key])}">`
  return `<div data-set="${s.id}" class="setBlock swipe"><div class="setContent"><div class="set">
  ${btn('options',`<b>${i+1}</b><span>${s.warm?'热身':'正式'}${s.side?'·'+s.side[0]:''}</span>`,'setKind'+(s.warm?' warm':''))}<small>${esc(ref)}</small>
  ${weight?num('weight',true):'<small>—</small>'}${num('n',time)}
@@ -522,11 +523,11 @@ document.oninput=ev=>{
   if(k==='warm')delete s.assumedFormal
   s[k]=k==='rir'?(el.selectedIndex?Number(el.value):null):k==='warm'?!!el.selectedIndex:el.value
   const v=kg(s.weight,s.unit);s.kg=Number.isFinite(v)?v:null
-  if(s.done&&!valid(s,e.mode,e.bodyweightFactor)){
+  if(s.done&&!valid(s,e.mode,e.allowAssistance||e.bodyweightFactor)){
    editingCompleted.add(s.id)
    s.done=false;s.at=null
    const b=el.closest('[data-set]').querySelector('[data-a=check]');b.setAttribute('aria-pressed','false');b.className='chip';b.textContent='○'
-  }else if(editingCompleted.has(s.id)&&valid(s,e.mode,e.bodyweightFactor)){
+  }else if(editingCompleted.has(s.id)&&valid(s,e.mode,e.allowAssistance||e.bodyweightFactor)){
    editingCompleted.delete(s.id);s.done=true;s.at=now()
    const b=el.closest('[data-set]').querySelector('[data-a=check]');b.setAttribute('aria-pressed','true');b.className='check';b.textContent='✓'
   }
@@ -633,7 +634,7 @@ document.onclick=async ev=>{
  case 'options':toggle(openDetails,s.id);break
  case 'addSet':newSet(e);dirty=true;break
  case 'check':
-  if(!s.done&&!valid(s,e.mode,e.bodyweightFactor))return alert(e.mode===6?'请输入大于零的秒数':'请填写正整数次数'+(e.mode===3?'':signedLoad(e.mode,e.bodyweightFactor)?'和有效重量':'和非负总重（可填 0）'))
+  if(!s.done&&!valid(s,e.mode,e.allowAssistance||e.bodyweightFactor))return alert(e.mode===6?'请输入大于零的秒数':'请填写正整数次数'+(e.mode===3?'':signedLoad(e.mode,e.allowAssistance||e.bodyweightFactor)?'和有效重量':'和非负总重（可填 0）'))
   s.done=!s.done;s.at=s.done?now():null;if(!w.end)rest.checked(s,ex(e.exercise));dirty=true;break
  case 'removeSet':
   if((s.done||s.notes||s.n||s.weight)&&!confirm('删除这一组？'))return

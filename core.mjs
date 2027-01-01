@@ -1,6 +1,6 @@
 import {validRest} from './rest.mjs'
 import {regions,validMapping,ranked,validHalfLives} from './muscles.mjs'
-import {library} from './library.mjs'
+import {library,oldFactors} from './library.mjs'
 export const muscles=regions.map(r=>r.zh)
 const baseline=new Map(library.map(e=>[e.id,e]))
 export const modes=['总重量','单侧 / 每只','器械标重','自重','额外负重','助力','计时','史密斯加片','史密斯含杆']
@@ -58,18 +58,21 @@ export function removeWeight(db,day){
  else settings.weighIns=settings.weighIns.filter(r=>r.date!==day)
  setBodyWeight(db,settings.weighIns.at(-1)?.kg??settings.originalWeight??null)
 }
+// Exercise factors are global corrections. Body weight stays specific to each workout.
+export function syncFactors(db){
+ const factors=new Map(db.exercises.map(e=>[e.id,e.bodyweightFactor]))
+ for(const w of db.workouts)for(const item of w.items){
+  if(item.bodyweightFactor>0&&item.sets.some(s=>s.kg<0))item.allowAssistance=true
+  item.bodyweightFactor=factors.get(item.exercise)
+ }
+}
 export function setBodyWeight(db,value){
  if(value!==null&&!validBody(value))throw RangeError('请输入有效体重')
  const first=value!==null&&!db.settings.bodyWeightInitialized
  db.settings.bodyWeight=value
  if(!first)return
  db.settings.bodyWeightInitialized=true
- const factors=new Map(db.exercises.map(e=>[e.id,e.bodyweightFactor]))
- for(const w of db.workouts){
-  if(w.bodyWeight!=null)continue
-  w.bodyWeight=value
-  for(const e of w.items)e.bodyweightFactor=factors.get(e.exercise)
- }
+ for(const w of db.workouts)w.bodyWeight??=value
 }
 export const signedLoad=(mode,factor)=>[3,4,5].includes(mode)||factor>0
 export function duration(w,t=now()){
@@ -160,11 +163,13 @@ export function search(db,q,muscle='',archive=false){
 // 保留 v1 的粗标签供人工复核。只给未改分类的内置动作套用预设。
 export function upgrade(d){
  const db=upgradeMuscles(d)
- const factors=new Map()
  for(const e of db.exercises){
-  e.bodyweightFactor??=e.custom?0:baseline.get(e.id)?.bodyweightFactor??0
-  factors.set(e.id,e.bodyweightFactor)
+  const preset=e.custom?null:baseline.get(e.id)
+  const refresh=preset&&!db.settings.factorRevision&&
+   (e.bodyweightFactor===0||e.bodyweightFactor===oldFactors[e.id])
+  if(refresh||e.bodyweightFactor===undefined)e.bodyweightFactor=preset?.bodyweightFactor??0
  }
+ db.settings.factorRevision=1
  db.settings.bodyWeight??=null
  db.settings.bodyWeightInitialized??=db.settings.bodyWeight!==null
  if(!db.settings.weighIns){
@@ -173,8 +178,8 @@ export function upgrade(d){
  }
  for(const w of db.workouts){
   if(w.bodyWeight===undefined)w.bodyWeight=db.settings.bodyWeight
-  for(const item of w.items)item.bodyweightFactor??=factors.get(item.exercise)
  }
+ syncFactors(db)
  return db
 }
 function upgradeMuscles(d){
@@ -224,10 +229,11 @@ export function validate(d){
   let last=w.start
   for(const pair of w.pauses){check(Array.isArray(pair)&&pair.length===2);const [a,b]=pair;check(time(a)&&a>=last&&(b===null?!w.end:time(b)&&b>=a&&b<=(w.end??Infinity)));last=b??Infinity}
   for(const e of w.items){
+   check(e.allowAssistance===undefined||bool(e.allowAssistance))
    check(e.bodyweightFactor===undefined||validFactor(e.bodyweightFactor))
    base(e);check((e.displayUnit===undefined||unit(e.displayUnit))&&refs.has(e.exercise)&&Number.isInteger(e.mode)&&modes[e.mode]&&Array.isArray(e.sets)&&(e.profileId===null||str(e.profileId)))
    for(const s of e.sets){
-    base(s);check((d.schemaVersion===1||s.rir===null||Number.isInteger(s.rir)&&s.rir>=0&&s.rir<=6)&&str(s.n)&&str(s.weight)&&unit(s.unit)&&bool(s.warm)&&bool(s.done)&&['','左','右','双侧'].includes(s.side)&&['','每侧','合计'].includes(s.basis)&&(!s.done? s.at===null:(s.at===null||time(s.at))&&valid(s,e.mode,e.bodyweightFactor))&&(e.mode!==6||s.weight==='')&&s.kg===(e.mode!==6&&Number.isFinite(kg(s.weight,s.unit))?kg(s.weight,s.unit):null))
+    base(s);check((d.schemaVersion===1||s.rir===null||Number.isInteger(s.rir)&&s.rir>=0&&s.rir<=6)&&str(s.n)&&str(s.weight)&&unit(s.unit)&&bool(s.warm)&&bool(s.done)&&['','左','右','双侧'].includes(s.side)&&['','每侧','合计'].includes(s.basis)&&(!s.done? s.at===null:(s.at===null||time(s.at))&&valid(s,e.mode,e.allowAssistance||e.bodyweightFactor))&&(e.mode!==6||s.weight==='')&&s.kg===(e.mode!==6&&Number.isFinite(kg(s.weight,s.unit))?kg(s.weight,s.unit):null))
    }
   }
  }

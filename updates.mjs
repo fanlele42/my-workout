@@ -39,7 +39,11 @@ async function register(){
  return r
 }
 if(supported){
+ const cacheMedia=()=>sw.controller?.postMessage('CACHE_MEDIA')
+ sw.ready.then(cacheMedia)
+ window.addEventListener('online',cacheMedia)
  sw.addEventListener('controllerchange',()=>{
+  cacheMedia()
   if(refreshing)location.reload()
   else showUpdates()
  })
@@ -77,7 +81,7 @@ export async function checkUpdates(flush){
    await r.update()
   }
   if(r.installing){
-   status('正在下载离线资源，请保持联网…')
+   status('正在下载应用文件，请保持联网…')
    await installed(r.installing)
   }
   const worker=r.waiting||r.active
