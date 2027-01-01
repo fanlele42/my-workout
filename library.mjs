@@ -257,7 +257,7 @@ Z 字推举|Z Press
 杠铃仰卧臂屈伸|Barbell Skull Crusher
 JM 卧推|JM Press
 #te 肱三头 自重 3 胸
-凳上臂屈伸|Bench Dip
+凳上臂屈伸|Bench Dip|凳上反屈伸
 钻石俯卧撑|Diamond Push-up
 #tf 肱三头 辅助器械 5 胸
 助力双杠臂屈伸|Assisted Dip
@@ -316,11 +316,20 @@ L 形支撑|L-sit
 哑铃腕弯举|Dumbbell Wrist Curl
 哑铃反向腕弯举|Reverse Dumbbell Wrist Curl
 `
+// Editable volume estimates, not measured biomechanical loads.
+const factors={
+ ch0:.7,ch1:.5,ch2:.8,ch3:.5,ch4:.7,ch5:.7,ch6:1,ci0:1,ci1:.7,
+ ba0:1,ba1:1,ba2:1,bb0:1,bb1:1,bb2:1,bb3:1,bb4:.6,bb5:.6,bb6:1,bc0:1,bc1:1,
+ bi0:.6,bi1:.3,sh0:.75,sh1:1,lg0:.85,lg1:.8,lg2:.9,lg3:.85,lg4:.85,lg5:.8,
+ ge0:.5,ge1:.55,ge2:.55,ge3:.1,ge4:.15,ge5:.15,ge6:.5,te0:.6,te1:.7,tf0:1,
+ kb0:.3,kb1:.6,kb2:.3,kb3:.35,kb4:.3,kb5:.3,kb6:.25,kb7:.6,kb8:.15,kb9:.2,
+ kb10:.8,kb11:.3,kb12:.3,kf0:.55,kf1:.75,vb0:.95,vb1:.1
+}
 export const library=data.trim().slice(1).split('\n#').flatMap(group=>{
  const [header,...lines]=group.trim().split('\n')
  const [prefix,primary,equipment,m,...secondary]=header.split(' ')
  return lines.map((line,i)=>{
   const [zh,en,...aliases]=line.replaceAll(',','|').split('|')
-  return {id:prefix+i,muscleContributions:initial(prefix+i),zh,en,aliases,primary,secondary,equipment,mode:+m,notes:'',custom:false,archived:false}
+  return {id:prefix+i,bodyweightFactor:factors[prefix+i]??0,muscleContributions:initial(prefix+i),zh,en,aliases,primary,secondary,equipment,mode:+m,notes:'',custom:false,archived:false}
  })
 })

@@ -16,18 +16,69 @@ export function uid(){
 }
 export const kg=(v,u)=>v===''?null:Number(v)*(u==='lb'?0.45359237:1)
 export const weighted=m=>m!==3&&m!==6
-// Count completed warm-ups and working sets at the recorded load, once per rep.
-export function itemVolume(item){
- if(!weighted(item.mode)||item.mode===5)return 0
- return item.sets.reduce((sum,s)=>s.done?sum+s.kg*Number(s.n):sum,0)
+// Assistance was originally recorded as a positive magnitude. Keep raw records intact.
+export function volumeTerms(set,item,bodyWeight,externalOnly=false){
+ const kg=set.kg??0
+ const external=item.mode===5?-Math.abs(kg):kg
+ const body=externalOnly?0:(item.bodyweightFactor??0)*(bodyWeight??0)
+ const effective=Math.max(0,external+body)
+ return {external,body,effective,volume:effective*Number(set.n)}
 }
-export const workoutVolume=w=>w.items.reduce((sum,item)=>sum+itemVolume(item),0)
+export function setVolume(set,item,bodyWeight,externalOnly=false){
+ if(!set.done||item.mode===6)return 0
+ return volumeTerms(set,item,bodyWeight,externalOnly).volume
+}
+export function itemVolume(item,bodyWeight,externalOnly=false){
+ return item.sets.reduce((sum,s)=>sum+setVolume(s,item,bodyWeight,externalOnly),0)
+}
+export function workoutVolume(w,externalOnly=false){
+ return w.items.reduce((sum,item)=>sum+itemVolume(item,w.bodyWeight,externalOnly),0)
+}
+const validBody=v=>Number.isFinite(v)&&v>0
+const validFactor=v=>Number.isFinite(v)&&v>=0&&v<=1
+const validDay=day=>typeof day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(day)&&
+ Number.isFinite(Date.parse(day))&&new Date(day).toISOString().slice(0,10)===day
+export function weightOn(settings,day){
+ return settings.weighIns?.findLast(r=>r.date<=day)?.kg??settings.bodyWeight??null
+}
+export function recordWeight(db,day,kg){
+ if(!validDay(day)||!validBody(kg))throw RangeError('体重记录无效')
+ const rows=db.settings.weighIns??=[]
+ const existing=rows.find(r=>r.date===day)
+ if(existing)existing.kg=kg
+ else{
+  rows.push({date:day,kg})
+  rows.sort((a,b)=>a.date.localeCompare(b.date))
+ }
+ setBodyWeight(db,rows.at(-1).kg)
+}
+export function removeWeight(db,day){
+ const settings=db.settings
+ if(day==='original')delete settings.originalWeight
+ else settings.weighIns=settings.weighIns.filter(r=>r.date!==day)
+ setBodyWeight(db,settings.weighIns.at(-1)?.kg??settings.originalWeight??null)
+}
+export function setBodyWeight(db,value){
+ if(value!==null&&!validBody(value))throw RangeError('请输入有效体重')
+ const first=value!==null&&!db.settings.bodyWeightInitialized
+ db.settings.bodyWeight=value
+ if(!first)return
+ db.settings.bodyWeightInitialized=true
+ const factors=new Map(db.exercises.map(e=>[e.id,e.bodyweightFactor]))
+ for(const w of db.workouts){
+  if(w.bodyWeight!=null)continue
+  w.bodyWeight=value
+  for(const e of w.items)e.bodyweightFactor=factors.get(e.exercise)
+ }
+}
+export const signedLoad=(mode,factor)=>[3,4,5].includes(mode)||factor>0
 export function duration(w,t=now()){
  return w.override??Math.max(0,Math.floor(((w.end??t)-w.start-w.pauses.reduce((n,[a,b])=>n+(b??t)-a,0))/1000))
 }
-export function valid(s,m){
+export function valid(s,m,factor=0){
  const number=v=>typeof v==='string'&&/^(?:\d+\.?\d*|\.\d+)$/.test(v)&&Number.isFinite(+v)
- return number(s.n)&&+s.n>0&&(m===6||Number.isSafeInteger(+s.n))&&(!weighted(m)||number(s.weight))
+ return number(s.n)&&+s.n>0&&(m===6||Number.isSafeInteger(+s.n))&&(m===6||m===3&&s.weight===''||number(s.weight)||
+  signedLoad(m,factor)&&typeof s.weight==='string'&&s.weight.startsWith('-')&&number(s.weight.slice(1)))
 }
 export function estimate(w,n){return n===1?w:n<=10?w*(1+n/30):null}
 // 只从已结束的会话派生统计，不合并不同侧别、器械或负重口径。
@@ -41,20 +92,21 @@ export function groups(workouts,id,from=''){
     if(!out.has(key))out.set(key,{mode:e.mode,sessions:[]})
     const list=out.get(key).sessions
     if(list.at(-1)?.w!==w)list.push({w,rows:[]})
-    list.at(-1).rows.push({k:s.kg,n:+s.n,date:w.date,s})
+    list.at(-1).rows.push({k:e.mode===5?Math.abs(s.kg):s.kg,n:+s.n,date:w.date,s,volume:setVolume(s,e,w.bodyWeight),external:setVolume(s,e,null)})
    }
   }
  }
  return out
 }
-export function metrics(rows,m){
+export function metrics(rows,m,externalOnly=false){
  const best=fn=>Math.max(...rows.map(fn))
  const est=rows.map(r=>estimate(r.k,r.n)).filter(v=>v!=null)
  if(m===6)return {'最长 · 秒':best(r=>r.n)}
- if(m===3)return {'最多 · 次':best(r=>r.n)}
- if(m===5)return {'最少助力 · kg':Math.min(...rows.map(r=>r.k)),'最多 · 次':best(r=>r.n)}
- if(m===4)return {'最大额外负重 · kg':best(r=>r.k),'最多 · 次':best(r=>r.n)}
- return {'最大重量 · kg':best(r=>r.k),'估算 1RM · kg':est.length?Math.max(...est):null,'训练量 · kg×次':rows.reduce((v,r)=>v+r.k*r.n,0)}
+ const volume={'训练量 · kg×次':rows.reduce((sum,r)=>sum+(r[externalOnly?'external':'volume']??setVolume({kg:r.k,n:r.n,done:true},{mode:m},null)),0)}
+ if(m===3)return {'最多 · 次':best(r=>r.n),...volume}
+ if(m===5)return {'最少助力 · kg':Math.min(...rows.map(r=>r.k)),'最多 · 次':best(r=>r.n),...volume}
+ if(m===4)return {'最大额外负重 · kg':best(r=>r.k),'最多 · 次':best(r=>r.n),...volume}
+ return {'最大重量 · kg':best(r=>r.k),'估算 1RM · kg':est.length?Math.max(...est):null,...volume}
 }
 export function record(rows,m,n){
  const eligible=rows.filter(r=>r.n>=n)
@@ -107,6 +159,25 @@ export function search(db,q,muscle='',archive=false){
 }
 // 保留 v1 的粗标签供人工复核。只给未改分类的内置动作套用预设。
 export function upgrade(d){
+ const db=upgradeMuscles(d)
+ const factors=new Map()
+ for(const e of db.exercises){
+  e.bodyweightFactor??=e.custom?0:baseline.get(e.id)?.bodyweightFactor??0
+  factors.set(e.id,e.bodyweightFactor)
+ }
+ db.settings.bodyWeight??=null
+ db.settings.bodyWeightInitialized??=db.settings.bodyWeight!==null
+ if(!db.settings.weighIns){
+  db.settings.weighIns=[]
+  if(db.settings.bodyWeight!=null)db.settings.originalWeight=db.settings.bodyWeight
+ }
+ for(const w of db.workouts){
+  if(w.bodyWeight===undefined)w.bodyWeight=db.settings.bodyWeight
+  for(const item of w.items)item.bodyweightFactor??=factors.get(item.exercise)
+ }
+ return db
+}
+function upgradeMuscles(d){
  if(d.schemaVersion!==1)return validate(d)
  for(const w of d.workouts)for(const item of w.items)for(const s of item.sets){
   if(s.at===undefined)s.at=null
@@ -131,7 +202,16 @@ export function validate(d){
  const unit=u=>['kg','lb'].includes(u),bool=b=>typeof b==='boolean'
  function base(o){check(str(o.id)&&/^[\w-]+$/.test(o.id)&&!ids.has(o.id)&&str(o.notes));ids.add(o.id)}
  check([1,2].includes(d.schemaVersion)&&unit(d.settings.unit)&&validRest(d.settings.rest,d.activeRest)&&validHalfLives(d.settings.halfLives)&&Array.isArray(d.exercises)&&d.exercises.length&&Array.isArray(d.workouts))
+ check(d.settings.bodyWeight==null||validBody(d.settings.bodyWeight))
+ const {weighIns,originalWeight}=d.settings
+ check(originalWeight===undefined||validBody(originalWeight))
+ if(weighIns!==undefined){
+  check(Array.isArray(weighIns)&&weighIns.every((r,i)=>validDay(r.date)&&validBody(r.kg)&&(!i||weighIns[i-1].date<r.date)))
+  if(weighIns.length)check(d.settings.bodyWeight===weighIns.at(-1).kg)
+ }
+ check(d.settings.bodyWeightInitialized===undefined||bool(d.settings.bodyWeightInitialized))
  for(const e of d.exercises){
+  check(e.bodyweightFactor===undefined||validFactor(e.bodyweightFactor))
   base(e);check(str(e.zh)&&e.zh.trim()&&str(e.en)&&e.en.trim()&&str(e.equipment)&&Number.isInteger(e.mode)&&modes[e.mode]&&(d.schemaVersion===1
    ?legacy.includes(e.primary)&&Array.isArray(e.secondary)&&e.secondary.every(x=>legacy.includes(x))
    :validMapping(e.muscleContributions)&&(!e.legacyMuscles||Array.isArray(e.legacyMuscles)&&e.legacyMuscles.every(x=>legacy.includes(x))))&&Array.isArray(e.aliases)&&e.aliases.every(str)&&bool(e.archived)&&bool(e.custom))
@@ -139,23 +219,25 @@ export function validate(d){
  const refs=new Set(ids)
  check(d.workouts.filter(w=>w.end===null).length<=1)
  for(const w of d.workouts){
+  check(w.bodyWeight==null||validBody(w.bodyWeight))
   base(w);check(time(w.start)&&(w.end===null||time(w.end)&&w.end>=w.start)&&str(w.zone)&&w.zone.length>0&&Number.isInteger(w.offset)&&Math.abs(w.offset)<=840&&new Date(w.start+w.offset*60000).toISOString().slice(0,10)===w.date&&(w.override===null||Number.isSafeInteger(w.override)&&w.override>=0)&&Array.isArray(w.items)&&Array.isArray(w.pauses))
   let last=w.start
   for(const pair of w.pauses){check(Array.isArray(pair)&&pair.length===2);const [a,b]=pair;check(time(a)&&a>=last&&(b===null?!w.end:time(b)&&b>=a&&b<=(w.end??Infinity)));last=b??Infinity}
   for(const e of w.items){
+   check(e.bodyweightFactor===undefined||validFactor(e.bodyweightFactor))
    base(e);check((e.displayUnit===undefined||unit(e.displayUnit))&&refs.has(e.exercise)&&Number.isInteger(e.mode)&&modes[e.mode]&&Array.isArray(e.sets)&&(e.profileId===null||str(e.profileId)))
    for(const s of e.sets){
-    base(s);check((d.schemaVersion===1||s.rir===null||Number.isInteger(s.rir)&&s.rir>=0&&s.rir<=6)&&str(s.n)&&str(s.weight)&&unit(s.unit)&&bool(s.warm)&&bool(s.done)&&['','左','右','双侧'].includes(s.side)&&['','每侧','合计'].includes(s.basis)&&(!s.done? s.at===null:(s.at===null||time(s.at))&&valid(s,e.mode))&&(weighted(e.mode)||s.weight==='')&&s.kg===(weighted(e.mode)&&Number.isFinite(kg(s.weight,s.unit))?kg(s.weight,s.unit):null))
+    base(s);check((d.schemaVersion===1||s.rir===null||Number.isInteger(s.rir)&&s.rir>=0&&s.rir<=6)&&str(s.n)&&str(s.weight)&&unit(s.unit)&&bool(s.warm)&&bool(s.done)&&['','左','右','双侧'].includes(s.side)&&['','每侧','合计'].includes(s.basis)&&(!s.done? s.at===null:(s.at===null||time(s.at))&&valid(s,e.mode,e.bodyweightFactor))&&(e.mode!==6||s.weight==='')&&s.kg===(e.mode!==6&&Number.isFinite(kg(s.weight,s.unit))?kg(s.weight,s.unit):null))
    }
   }
  }
  return d
 }
 export function csv(d){
- const lines=[['日期','会话','动作','English','口径','组','重量','单位','kg','次数','秒','完成','热身','侧','次数口径','训练备注','动作备注','组备注','RIR']]
+ const lines=[['日期','会话','动作','English','口径','组','重量','单位','kg','次数','秒','完成','热身','侧','次数口径','训练备注','动作备注','组备注','RIR','体重 kg','自重系数','外重容量 kg','估算容量 kg']]
  for(const w of d.workouts)for(const e of w.items){
   const a=d.exercises.find(x=>x.id===e.exercise)
-  e.sets.forEach((s,i)=>lines.push([w.date,w.id,a.zh,a.en,modes[e.mode],i+1,s.weight,s.unit,s.kg,e.mode===6?'':s.n,e.mode===6?s.n:'',s.done,s.warm,s.side,s.basis,w.notes,e.notes,s.notes,s.rir??'']))
+  e.sets.forEach((s,i)=>lines.push([w.date,w.id,a.zh,a.en,modes[e.mode],i+1,s.weight,s.unit,s.kg,e.mode===6?'':s.n,e.mode===6?s.n:'',s.done,s.warm,s.side,s.basis,w.notes,e.notes,s.notes,s.rir??'',w.bodyWeight,e.bodyweightFactor,setVolume(s,e,null),setVolume(s,e,w.bodyWeight)]))
  }
  return '\ufeff'+lines.map(row=>row.map(x=>'"'+String(x??'').replace(/^([\s\u0000-\u001f]*[=+@＝＋＠－-]|[\t\r\n])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\r\n')
 }

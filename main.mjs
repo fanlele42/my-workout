@@ -6,7 +6,7 @@ import {updateCard,showUpdates,checkUpdates} from './updates.mjs'
 import {enableTimeline,enableSheet} from './gestures.mjs'
 import {demoCard,animateDemo} from './demo.mjs'
 import {library} from './library.mjs'
-import {uid,now,kg,itemVolume,workoutVolume,valid,weighted,duration,upgrade,search,muscles,modes,csv} from './core.mjs'
+import {uid,now,kg,volumeTerms,itemVolume,workoutVolume,valid,signedLoad,recordWeight,removeWeight,weightOn,duration,upgrade,search,muscles,modes,csv} from './core.mjs'
 import {statistics} from './stats.mjs'
 const $=q=>document.querySelector(q),main=$('main'),modal=$('dialog')
 enableTimeline(main);enableSheet(modal);enableMenus()
@@ -25,6 +25,7 @@ const icons=['M3 9v6m3-9v12m0-6h12m0-6v12m3-9v6','M4 5h16v16H4zM8 3v4m8-4v4M4 10
 const icon=(i,size=24)=>`<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="${icons[i]}"/></svg>`
 icons.push('M2 12h5l3-9 4 18 3-9h5')
 const tabs=['训练','历史记录','动作库','进步统计',null,'肌群疲劳']
+let externalOnly=false
 let db,store,revision=0,failed=false,page=1,beforeSettings=1,selected='',month=today().slice(0,7),editing='',picker='',statId='',range='全部',threshold=10,query='',filter=''
 const rest=createRest({getDB:()=>db,save,render,popup,esc,btn,visible:()=>page===0&&!editing&&!picker})
 const editingCompleted=new Set(),collapsed=new Set(),openDetails=new Set()
@@ -58,7 +59,7 @@ request.onsuccess=()=>{
  log.onsuccess=()=>{
   revision=r.result??0
   try{
-   db=log.result?upgrade(log.result):{schemaVersion:2,exercises:library.map(({primary,secondary,...rest})=>rest),settings:{unit:'kg'},workouts:[]}
+   db=log.result?upgrade(log.result):{schemaVersion:2,exercises:library.map(({primary,secondary,...rest})=>rest),settings:{unit:'kg',bodyWeight:null,bodyWeightInitialized:false,weighIns:[]},workouts:[]}
    page=current()?0:1
    if(!log.result)save()
    render()
@@ -86,7 +87,7 @@ function week(day){
  return Array.from({length:7},(_,i)=>{const a=new Date(d);a.setDate(a.getDate()+i);return date(a)})
 }
 const volumeText=n=>n.toLocaleString('zh-CN',{maximumFractionDigits:2})+' kg'
-const dayVolume=n=>n>=1000000?'999k+':n>=10000?Number((n/1000).toFixed(n<100000?1:0))+'k':String(Number(n.toFixed(n<100?1:0)))
+const dayVolume=n=>n>=1000000?Number((n/1000000).toFixed(1))+'M':n>=10000?Number((n/1000).toFixed(n<100000?1:0))+'k':String(Number(n.toFixed(n<100?1:0)))
 function areaSummary(areas){
  if(!areas.length)return '记录'
  if(areas.length===1)return areas[0]
@@ -189,20 +190,22 @@ function exerciseForm(e){
  const locked=e&&!e.custom
  popup(`<header class="sheet-title" tabindex="-1" autofocus><h2>${e?'动作详情':'自定义动作'}</h2>${btn('close','关闭')}</header>${demoCard(e,esc)}<form id="exercise" data-id="${e?.id||''}"><section><fieldset style="border:0;padding:0" ${locked?'disabled':''}>
  ${[['zh','中文名'],['en','英文名'],['aliases','别名（逗号分隔）'],['equipment','器械'],['notes','备注']].map(([k,t])=>`<label>${t}${input(k,e?.[k],t)}</label>`).join('')}
- </fieldset><label>默认负重方式<select id="mode">${opts(modes,modes[e?.mode])}</select></label></section>
+ </fieldset><label>默认负重方式<select id="mode">${opts(modes,modes[e?.mode])}</select></label>
+ <label>自重系数（0–1）<input type="number" inputmode="decimal" required min="0" max="1" step="any" data-key="bodyweightFactor" value="${e?.bodyweightFactor??0}"></label></section>
  ${mappingEditor(e)}<button class="primary">保存动作</button></form>${e?.custom?btn('archive',e.archived?'取消归档':'归档动作','red block',e.id):''}`)
  animateDemo(e?.id)
 }
 document.onsubmit=async event=>{
  event.preventDefault()
  const f=event.target,id=f.dataset.id
+ if(f.id==='weighForm')return submitWeight(f)
  if(f.id==='times')return correctTime(f)
  const data=Object.fromEntries([...f.querySelectorAll('input')].map(el=>[el.dataset.key,el.value.trim()]))
  data.aliases=data.aliases.split(/[,，、]/).map(x=>x.trim()).filter(Boolean)
  if(!data.zh||!data.en)return alert('请填写中英文名')
  const muscleContributions=[...f.querySelectorAll('[data-region]')].filter(x=>+x.value).map(x=>({muscleId:x.dataset.region,weight:+x.value}))
  const e=ex(id)||{id:uid(),custom:true,archived:false,createdAt:now()}
- Object.assign(e,e.custom?data:{},{muscleContributions,mode:$('#mode').selectedIndex,updatedAt:now()})
+ Object.assign(e,e.custom?data:{},{bodyweightFactor:Number(data.bodyweightFactor),muscleContributions,mode:$('#mode').selectedIndex,updatedAt:now()})
  if(!id)db.exercises.push(e)
  if(picker==='add')add(e.id)
  else if(!id){query=data.zh;filter=''}
@@ -212,12 +215,12 @@ document.onsubmit=async event=>{
 }
 function create(past){
  const t=now(),d=past?new Date((selected||today())+'T12:00'):new Date(t)
- const w={id:uid(),start:+d,end:past?+d:null,offset:-d.getTimezoneOffset(),zone:Intl.DateTimeFormat().resolvedOptions().timeZone,date:date(d),pauses:[],override:null,notes:'',gymId:null,items:[]}
+ const w={id:uid(),start:+d,end:past?+d:null,offset:-d.getTimezoneOffset(),zone:Intl.DateTimeFormat().resolvedOptions().timeZone,date:date(d),pauses:[],override:null,notes:'',gymId:null,bodyWeight:weightOn(db.settings,date(d)),items:[]}
  db.workouts.push(w)
- if(past){editing=w.id;times(w)}
+ if(past){editing=w.id;times(w,true)}
 }
-function times(w){
- popup(`<header><h2>修正时间</h2>${btn('close','关闭')}</header><form id="times"><section><small>${esc(w.zone)} · UTC${w.offset>=0?'+':''}${w.offset/60}</small>
+function times(w,adding=false){
+ popup(`<header><h2>修正时间</h2>${btn('close','关闭')}</header><form id="times" data-adding="${adding}"><section><small>${esc(w.zone)} · UTC${w.offset>=0?'+':''}${w.offset/60}</small>
  <label>开始时间${input('start',wall(w,w.start),'开始时间','datetime-local')}</label>
  ${w.end?`<label>结束时间${input('end',wall(w,w.end),'结束时间','datetime-local')}</label>`:''}
  <label>有效时长（秒，留空自动计算）${input('override',w.override,'自动计算','number')}</label>
@@ -232,6 +235,7 @@ function correctTime(f){
  if(!/^\d{4}-/.test(read('start'))||!(a>0&&a<=(b??now()))||w.end&&!b||!Number.isSafeInteger(+v)||+v<0)return alert('请检查起止时间和有效秒数')
  if(a!==w.start||b!==w.end)w.pauses=[]
  Object.assign(w,{start:a,end:b,date:read('start').slice(0,10),override:v===''?null:+v})
+ if(f.dataset.adding==='true')w.bodyWeight=weightOn(db.settings,w.date)
  month=w.date.slice(0,7);selected=w.date
  modal.close();save();render()
 }
@@ -240,7 +244,7 @@ function newSet(e){
  e.sets.push({id:uid(),notes:'',done:false,at:null,warm:false,rir:null,n:prev?.n??'',weight:prev?.weight??'',kg:prev?.kg??null,unit:prev?.unit??itemUnit(e),side:prev?.side??'',basis:''})
 }
 function add(id){
- const e={id:uid(),exercise:id,notes:'',mode:ex(id).mode,profileId:null,barKg:null,sets:[]}
+ const e={id:uid(),exercise:id,bodyweightFactor:ex(id).bodyweightFactor,notes:'',mode:ex(id).mode,profileId:null,barKg:null,sets:[]}
  newSet(e);current().items.push(e)
 }
 function previous(w,e){
@@ -267,9 +271,9 @@ function displayWeight(s,unit){
  return String(show(s.kg/kg('1',unit)))
 }
 function setRow(e,s,i,last){
- const m=e.mode,weight=weighted(m),time=m===6,unit=itemUnit(e)
+ const m=e.mode,weight=m!==6,time=m===6,unit=itemUnit(e)
  const ref=last&&last.side===s.side?(weight?show(last.kg/kg('1',unit))+'×':'')+last.n+(time?'秒':''):'—'
- const num=(key,decimal)=>`<input data-key="${key}" inputmode="${decimal?'decimal':'numeric'}" aria-label="${key==='weight'?'总重':time?'秒':'次数'}" placeholder="—" value="${esc(key==='weight'?displayWeight(s,unit):s[key])}">`
+ const num=(key,decimal)=>`<input data-key="${key}" inputmode="${key==='weight'&&signedLoad(m,e.bodyweightFactor)?'text':decimal?'decimal':'numeric'}" aria-label="${key==='weight'?'总重':time?'秒':'次数'}" placeholder="${key==='weight'&&m===3?'0':'—'}" value="${esc(key==='weight'?displayWeight(s,unit):s[key])}">`
  return `<div data-set="${s.id}" class="setBlock swipe"><div class="setContent"><div class="set">
  ${btn('options',`<b>${i+1}</b><span>${s.warm?'热身':'正式'}${s.side?'·'+s.side[0]:''}</span>`,'setKind'+(s.warm?' warm':''))}<small>${esc(ref)}</small>
  ${weight?num('weight',true):'<small>—</small>'}${num('n',time)}
@@ -287,35 +291,120 @@ function addButton(action,label,style){
 function itemTool(action,label,path){
  return `<button data-a="${action}" aria-label="${label}" title="${label}"><svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${path}"/></svg></button>`
 }
+function volumeFormula(w,e){
+ if(e.mode===6)return '计时动作不计入容量'
+ const rows=e.sets.map((s,i)=>{
+  if(!s.done)return ''
+  const {external,body,volume}=volumeTerms(s,e,w.bodyWeight)
+  let load=String(show(external))
+  if(body){
+   load=w.bodyWeight+' × '+e.bodyweightFactor
+   if(external)load+=(external<0?' − ':' + ')+show(Math.abs(external))
+   load='('+load+')'
+  }
+  if(external+body<0)load='max(0, '+load+')'
+  const result=volumeText(volume)
+  return `<div><small>第 ${i+1} 组${s.warm?' · 热身':''}</small><span>${load} × ${Number(s.n)} = ${result}</span></div>`
+ }).join('')
+ if(!rows)return '暂无已完成的组'
+ const note=e.bodyweightFactor?(w.bodyWeight?`体重 ${w.bodyWeight} kg · 系数 ${e.bodyweightFactor}`:'未设置体重，仅计外重'):''
+ return (note?`<small>${note}</small>`:'')+rows
+}
 function itemView(w,e,i){
  const a=ex(e.exercise),last=previous(w,e),closed=collapsed.has(e.id)
  return `<section data-item="${e.id}"><div class="itemHeading">
- ${btn('collapse',`${esc(a.zh)}<small>${esc(a.en)}</small>${w.end?`<small class="itemVolume">容量 ${volumeText(itemVolume(e))}</small>`:''}`,'entry')}
+ ${btn('collapse',`${esc(a.zh)}<small>${esc(a.en)}</small>`,'entry')}
  <div class="itemTools" role="group" aria-label="动作操作">
  ${i>0?itemTool('up','上移','M12 20V4m-7 7 7-7 7 7') : ''}
  ${i<w.items.length-1?itemTool('down','下移','M12 4v16m-7-7 7 7 7-7') : ''}
  ${itemTool('removeItem','删除动作','M3.5 6h17M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5.5 6l.9 14a1.5 1.5 0 0 0 1.5 1.4h8.2a1.5 1.5 0 0 0 1.5-1.4l.9-14M10 10v7m4-7v7')}
  ${itemTool('collapse',closed?'展开动作':'收起动作',closed?'M4 12h16M12 4v16':'M4 12h16')}
  </div></div>
+ ${w.end?details('volume:'+e.id,`<span class="itemVolume">容量 ${volumeText(itemVolume(e,w.bodyWeight))}</span>`,`<div class="volumeFormula">${volumeFormula(w,e)}</div>`):''}
  ${closed?'':`
  ${details(e.id,'动作设置',`${w.end?'':rest.chip(a)}
  <div class="row itemUnits"><select aria-label="负重方式" data-key="mode">${opts(modes,modes[e.mode])}</select>
- ${weighted(e.mode)?`<select aria-label="重量单位" data-key="unit">${opts(['kg','lb'],itemUnit(e))}</select>`:''}</div>
+ ${e.mode!==6?`<select aria-label="重量单位" data-key="unit">${opts(['kg','lb'],itemUnit(e))}</select>`:''}</div>
  ${input('notes',e.notes,'动作备注')}`)}
- <div class="set sub setLabels"><span>组</span><span>上次</span><span>${weighted(e.mode)?'总重 '+itemUnit(e):'—'}</span><span>${e.mode===6?'秒':'次数'}</span><span>RIR</span><span>完成</span></div>
+ <div class="set sub setLabels"><span>组</span><span>上次</span><span>${e.mode!==6?(e.mode===5?'助力 ':e.mode===3||e.mode===4?'外重 ':'总重 ')+itemUnit(e):'—'}</span><span>${e.mode===6?'秒':'次数'}</span><span>RIR</span><span>完成</span></div>
  ${e.sets.map((s,j)=>setRow(e,s,j,last[j])).join('')}
  ${addButton('addSet','添加组','soft')}`}</section>`
 }
+function externalLabel(w){
+ const external=workoutVolume(w,true)
+ return external===workoutVolume(w)?'':'外重容量 '+volumeText(external)
+}
 function workout(w){
  return `<section><div class="row between sessionMeta"><small>${w.date}　${wall(w,w.start).slice(11)}${w.end?' – '+wall(w,w.end).replace(w.date+'T','').replace('T',' '):paused(w)?' · 暂停中':''}</small>${btn('time','修正时间','mini')}</div>
- <div class="row between sessionMetrics"><b class="clock" id="clock">${clock(duration(w))}</b><div><small>总容量</small><b id="workoutVolume">${volumeText(workoutVolume(w))}</b></div></div>
+ <div class="row between sessionMetrics"><b class="clock" id="clock">${clock(duration(w))}</b><div><small>总容量</small><b id="workoutVolume">${volumeText(workoutVolume(w))}</b><small id="externalVolume">${externalLabel(w)}</small></div></div>
  ${w.end?'':`<div class="row space sessionActions">${btn('pause',paused(w)?'继续':'暂停','soft')}${btn('finish','结束训练','primary')}${btn('delete','删除训练','primary deleteTraining')}</div>`}
+ ${w.end?btn('fixWeight','本次体重　'+(w.bodyWeight==null?'未设置':w.bodyWeight+' kg')+' ›','snapshotWeight'):''}
  ${input('notes',w.notes,'训练备注')}</section>
  ${w.items.map((e,i)=>itemView(w,e,i)).join('')}${addButton('pick','添加动作','primary')}
  ${w.end?btn('back','完成编辑','block space')+btn('delete','删除本次训练','block red workoutRemove'):''}`
 }
+let allWeights=false
+function weightRows(){
+ const {weighIns,originalWeight}=db.settings
+ const rows=weighIns.slice().reverse()
+ if(originalWeight!=null)rows.push({date:'original',kg:originalWeight})
+ const visible=allWeights?rows:rows.slice(0,3)
+ return visible.map(({date,kg})=>`<div class="swipe">
+ ${btn('weigh',`<span class="row between"><span>${date==='original'?'原设置':date}</span><span>${kg} kg</span></span>`,'entry',date)}
+ ${btn('removeWeight','删除','delete-row',date)}</div>`).join('')+
+ (rows.length>3?btn('showWeights',allWeights?'收起记录':'查看全部 '+rows.length+' 条','block mini'):'')
+}
+function weightForm(day,w){
+ const original=day==='original'
+ const value=w?w.bodyWeight:original?db.settings.originalWeight:db.settings.weighIns.find(r=>r.date===day)?.kg
+ popup(`<header><h2>${w?'修正本次体重':day?'修改体重':'补录体重'}</h2>${btn('close','关闭')}</header>
+ <form id="weighForm" data-kind="${w?'snapshot':original?'original':'record'}"><section>
+ ${w||original?'':`<label>日期<input name="day" type="date" max="${today()}" required value="${day||today()}" ${day?'readonly':''}></label>`}
+ <label>体重（kg）<input name="mass" type="number" inputmode="decimal" step="any" min="0" required value="${value??''}"></label>
+ </section><button class="primary">保存</button></form>`)
+}
+async function submitWeight(form){
+ const kg=form.elements.mass.valueAsNumber
+ if(!(kg>0&&Number.isFinite(kg)))return alert('请输入大于 0 的体重（kg）')
+ const settings=db.settings
+ if(form.dataset.kind==='snapshot')current().bodyWeight=kg
+ else if(form.dataset.kind==='original'){
+  settings.originalWeight=kg
+  if(!settings.weighIns.length)settings.bodyWeight=kg
+ }else recordWeight(db,form.elements.day.value,kg)
+ form.inert=true
+ try{await commit()}catch{return}finally{form.inert=false}
+ modal.close();render()
+}
+let weightRange='近月'
+function weightTrend(){
+ const {weighIns,bodyWeight}=db.settings
+ const start=new Date(today()+'T12:00')
+ start.setDate(start.getDate()-(weightRange==='近月'?29:89))
+ const since=weightRange==='全部'?'':date(start)
+ const rows=weighIns.filter(r=>r.date>=since)
+ const first=rows[0],last=rows.at(-1)
+ const delta=(a,b)=>!a||!b?'—':(a.kg>b.kg?'+':'')+show(a.kg-b.kg)+' kg'
+ const cards=[['当前体重',bodyWeight==null?'—':bodyWeight+' kg'],['较上次',delta(weighIns.at(-1),weighIns.at(-2))],['期间变化',rows.length>1?delta(last,first):'—']]
+ let chart=''
+ if(rows.length>1){
+  const values=rows.map(r=>r.kg),min=Math.min(...values),max=Math.max(...values)
+  const coords=rows.map(r=>[12+276*(Date.parse(r.date)-Date.parse(first.date))/(Date.parse(last.date)-Date.parse(first.date)),max===min?49:84-70*(r.kg-min)/(max-min)])
+  chart=`<svg class="weightPlot" viewBox="0 0 300 100" role="img" aria-label="体重趋势，最低 ${min}，最高 ${max} 千克">
+  <polyline points="${coords.map(pair=>pair.join(',')).join(' ')}" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+  ${coords.map(([x,y],i)=>rows.length<=45||!i||i===rows.length-1?`<circle cx="${x}" cy="${y}" r="3" fill="currentColor"><title>${rows[i].date} · ${rows[i].kg} kg</title></circle>`:'').join('')}</svg>
+  <div class="row between sub">${[first,last].map(r=>`<span>${r.date} · ${r.kg} kg</span>`).join('')}</div>`
+ }else chart=`<small class="space">${last?last.date+' · '+last.kg+' kg':'暂无称重记录'}</small>`
+ return `<section class="weightTrend"><div class="row between"><h2>体重趋势</h2>
+ <select id="weightRange" aria-label="体重时间范围">${opts(['近月','三月','全部'],weightRange)}</select></div>
+ <div class="capacityStats">${cards.map(([label,value])=>`<div><small>${label}</small>${value}</div>`).join('')}</div>${chart}</section>`
+}
+
 function settings(){
- return `<section>默认单位<select id="unit">${opts(['kg','lb'],db.settings.unit)}</select></section>
+ return `<section>默认单位<select id="unit">${opts(['kg','lb'],db.settings.unit)}</select>
+ </section><section><div class="row between"><h2>体重记录</h2>${btn('weigh','＋ 补录')}</div>
+ <label>今日体重（kg）<input id="bodyWeight" inputmode="decimal" placeholder="${db.settings.bodyWeight==null?'未设置':'最近 '+db.settings.bodyWeight+' kg'}" value="${db.settings.weighIns.findLast(r=>r.date===today())?.kg??''}"></label>
+ <div id="weightRows" class="list timeline">${weightRows()}</div></section>
  ${rest.settings()}
  <section><h2>本地数据</h2><p class="sub space">记录仅存于本机浏览器，清理数据或换机前请导出备份。</p>
  ${btn('json','导出 JSON 备份','primary')}${btn('csv','导出逐组 CSV','block space')}<label>从 JSON 恢复（完整替换）<input id="file" type="file" accept=".json,application/json"></label></section>${updateCard()}`
@@ -342,7 +431,7 @@ function render(){
  const w=current()
  const title=editing?'训练详情':tabs[page]||'设置'
  main.innerHTML=`<header><div><h1>${title}</h1>${page===0?'<small>'+new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})+'</small>':''}</div>${editing?btn('back','返回'):page===4?btn('nav','完成','',beforeSettings):`<button data-a="settings" aria-label="设置" title="设置" class="settings-link">${icon(4,30)}</button>`}</header>`+
- (editing?workout(w):page===5?heatView(db):page===0?workout(w):page===1?history():page===2?libraryView():page===3?statistics(db,statId,range,threshold,{esc,btn,opts,empty,show,today,date,volumeText,dayVolume}):settings())
+ (editing?workout(w):page===5?heatView(db):page===0?workout(w):page===1?history():page===2?libraryView():page===3?statistics(db,statId,range,threshold,{weightTrend:statId?'':weightTrend(),externalOnly,esc,btn,opts,empty,show,today,date,volumeText,dayVolume}):settings())
  const nav=$('nav')
  if(!nav.childElementCount)nav.innerHTML=[5,0,1,2,3].map(i=>btn('nav',icon(i,22)+tabs[i],i===0?'trainTab':'',i)).join('')
  for(const button of nav.children){
@@ -365,8 +454,8 @@ function refreshClocks(){
  // Editing history changes current(), but the dock always follows the live session.
  const live=db.workouts.find(w=>!w.end)
  const t=now(),full=$('#clock')
- if(full)full.textContent=clock(duration(current(),t))
- const remaining=(page!==0||editing)&&db.activeRest?Math.ceil((db.activeRest.end-t)/1000):0
+ if(full&&current())full.textContent=clock(duration(current(),t))
+ const remaining=db.activeRest?Math.ceil((db.activeRest.end-t)/1000):0
  const state=!live?'idle':remaining>0?'rest':paused(live)?'paused':'running'
  if(button.dataset.state!==state){
   button.dataset.state=state
@@ -433,25 +522,42 @@ document.oninput=ev=>{
   if(k==='warm')delete s.assumedFormal
   s[k]=k==='rir'?(el.selectedIndex?Number(el.value):null):k==='warm'?!!el.selectedIndex:el.value
   const v=kg(s.weight,s.unit);s.kg=Number.isFinite(v)?v:null
-  if(s.done&&!valid(s,e.mode)){
+  if(s.done&&!valid(s,e.mode,e.bodyweightFactor)){
    editingCompleted.add(s.id)
    s.done=false;s.at=null
    const b=el.closest('[data-set]').querySelector('[data-a=check]');b.setAttribute('aria-pressed','false');b.className='chip';b.textContent='○'
-  }else if(editingCompleted.has(s.id)&&valid(s,e.mode)){
+  }else if(editingCompleted.has(s.id)&&valid(s,e.mode,e.bodyweightFactor)){
    editingCompleted.delete(s.id);s.done=true;s.at=now()
    const b=el.closest('[data-set]').querySelector('[data-a=check]');b.setAttribute('aria-pressed','true');b.className='check';b.textContent='✓'
   }
  }
  if(s&&(k==='weight'||k==='n')){
   $('#workoutVolume').textContent=volumeText(workoutVolume(w))
+  $('#externalVolume').textContent=externalLabel(w)
   const label=el.closest('[data-item]').querySelector('.itemVolume')
-  if(label)label.textContent='容量 '+volumeText(itemVolume(e))
+  if(label){
+   label.textContent='容量 '+volumeText(itemVolume(e,w.bodyWeight))
+   label.closest('details').querySelector('.volumeFormula').innerHTML=volumeFormula(w,e)
+  }
  }
  save();if(el.tagName==='SELECT')render()
 }
 document.addEventListener('focusout',ev=>{const id=ev.target.closest('[data-set]')?.dataset.set;editingCompleted.delete(id)})
 document.onchange=ev=>{
  const el=ev.target
+ if(el.id==='weightRange'){weightRange=el.value;render();return}
+ if(el.id==='bodyWeight'){
+  const raw=el.value.trim()
+  if(raw&&(!/^(?:\d+\.?\d*|\.\d+)$/.test(raw)||!Number.isFinite(+raw)||+raw<=0)){
+   el.value=db.settings.weighIns.findLast(r=>r.date===today())?.kg??''
+   return alert('请输入大于 0 的体重（kg）')
+  }
+  if(!raw){el.value=db.settings.weighIns.findLast(r=>r.date===today())?.kg??'';return}
+  recordWeight(db,today(),+raw)
+  $('#weightRows').innerHTML=weightRows()
+  save()
+  return
+ }
  if(el.dataset.rest)return rest.toggle(el)
  if(el.id==='file')restore(el)
  if(el.id==='range'){range=el.value;render()}
@@ -467,8 +573,14 @@ document.onclick=async ev=>{
  const {a,id}=b.dataset,{w,e,s}=context(b)
  const toggle=(set,key)=>set.has(key)?set.delete(key):set.add(key)
  let dirty=false,top=false
- if(a.startsWith('rest'))return rest.action(a,id)
+ if(a.startsWith('rest')){rest.action(a,id);refreshClocks();return}
  switch(a){
+ case 'showWeights':allWeights=!allWeights;$('#weightRows').innerHTML=weightRows();return
+ case 'fixWeight':return weightForm('',w)
+ case 'weigh':return weightForm(id)
+ case 'removeWeight':
+  if(!confirm('删除这条体重记录？已保存的训练不会改变。'))return
+  removeWeight(db,id);dirty=true;break
  case 'lives':return popup(halfLifeSheet(db.settings))
  case 'resetLife':return changeLife(id,defaultHours[id])
  case 'resetLives':
@@ -490,6 +602,7 @@ document.onclick=async ev=>{
   page=+id;editing=query=filter=picker=''
   if(page===0&&!current()){create(false);dirty=true}
   top=true;break
+ case 'volumeMode':externalOnly=id==='external';break
  case 'allExercises':statId='';break
  case 'update':return checkUpdates(flush)
  case 'settings':beforeSettings=page;page=4;top=true;break
@@ -520,7 +633,7 @@ document.onclick=async ev=>{
  case 'options':toggle(openDetails,s.id);break
  case 'addSet':newSet(e);dirty=true;break
  case 'check':
-  if(!s.done&&!valid(s,e.mode))return alert(e.mode===6?'请输入大于零的秒数':'请填写正整数次数'+(weighted(e.mode)?'和非负总重（可填 0）':''))
+  if(!s.done&&!valid(s,e.mode,e.bodyweightFactor))return alert(e.mode===6?'请输入大于零的秒数':'请填写正整数次数'+(e.mode===3?'':signedLoad(e.mode,e.bodyweightFactor)?'和有效重量':'和非负总重（可填 0）'))
   s.done=!s.done;s.at=s.done?now():null;if(!w.end)rest.checked(s,ex(e.exercise));dirty=true;break
  case 'removeSet':
   if((s.done||s.notes||s.n||s.weight)&&!confirm('删除这一组？'))return
@@ -553,7 +666,10 @@ document.onclick=async ev=>{
   editing='';top=a==='delete';break
  }
  }
- if(dirty&&a==='pause'){b.disabled=true;try{await commit()}catch{return}}else if(dirty)save()
+ if(dirty&&(a==='pause'||a==='finish')){
+  document.body.inert=true
+  try{await commit()}catch{return}finally{document.body.inert=false}
+ }else if(dirty)save()
  render()
  if(top)scrollTo(0,0)
 
